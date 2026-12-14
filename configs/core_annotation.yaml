@@ -1,0 +1,124 @@
+# =============================================================================
+# Core Annotation Configuration
+# =============================================================================
+#
+# Optional constraints for core matching in tethered docking.
+#
+# Usage:
+#   run_tdock.py "SMILES" mol_ref_core.pdb \
+#       --core-annotation core_annotation.yaml
+#
+# Rules are assigned to atoms in the reference PDB by atom name.
+# Each rule is evaluated on the corresponding atom in the docking ligand,
+# according to the core SMARTS mapping.
+#
+# All specified rules must be satisfied (AND).
+# A failed rule rejects only that CORE mapping.
+#
+# =============================================================================
+# Core SMARTS
+# =============================================================================
+#
+# core_smarts:
+#   SMARTS used to match both the reference PDB and docking ligand.
+#
+#   Can also be supplied using --core-smarts.
+#   If both are specified, they must be identical.
+#   Conflicting SMARTS definitions cause an error.
+#
+#   TDock respects specified E/Z and R/S; unspecified stereo is unrestricted.
+#   Example: "a1aaaa1" matches a five-membered aromatic ring.
+#
+# =============================================================================
+# Atom Identification
+# =============================================================================
+#
+# atoms:
+#   Constraints assigned to individual reference PDB atoms.
+#
+#   Atom identification:
+#     C5:      PDB atom name "C5"
+#     index_5: 5th atom in the RDKit reference molecule (1-based)
+#
+#   Atom names must uniquely identify reference heavy atoms.
+#   All annotated atoms must be included in every reference SMARTS match.
+#
+#   Only specified atoms are constrained.
+#   Multiple rules on the same atom are combined using AND.
+#
+# =============================================================================
+# Available Atom Rules
+# =============================================================================
+#
+# allowed_elements: [C, N]
+#   Allowed elements of the mapped ligand core atom itself.
+#   Independent of the reference PDB atom element. The core SMARTS
+#   must also allow the element in both reference and ligand.
+#   Omitted: no additional element constraint.
+#   Rationale: the same SMARTS matches reference and ligand, while
+#   this rule constrains ligand chemistry at a named reference position.
+#   Example: with "a1aaaa1", reference C2 may map to ligand N when
+#   C2 has allowed_elements: [N]. The reference remains a spatial template.
+#
+# min_external_heavy_atoms: 0
+#   Minimum number of heavy atoms connected to this ligand atom
+#   OUTSIDE the atoms matched by core_smarts.
+#   Counts the entire connected external structure, not just
+#   directly bonded atoms. Hydrogen atoms are excluded.
+#
+# max_external_heavy_atoms: 1
+#   Maximum number of heavy atoms connected to this ligand atom
+#   OUTSIDE the atoms matched by core_smarts.
+#   Counts the entire connected external structure, not just
+#   directly bonded atoms. Hydrogen atoms are excluded.
+#
+# allowed_external_elements: [C, N]
+#   Allowed elements of heavy atoms DIRECTLY bonded to this
+#   ligand atom, but NOT matched by core_smarts.
+#   Does not restrict atoms farther away.
+#   If no external heavy atom exists, this rule is satisfied.
+#   Use min_external_heavy_atoms: 1 to require a substituent.
+#
+# =============================================================================
+# Examples (commented out)
+# =============================================================================
+#
+# Example 1: Restrict substituent size
+#
+#   core_smarts: "a1aaaa1"
+#   atoms:
+#     C5:
+#       max_external_heavy_atoms: 1
+#
+# Example 2: Require a carbon or nitrogen substituent
+#
+#   core_smarts: "a1aaaa1"
+#   atoms:
+#     C3:
+#       min_external_heavy_atoms: 1
+#       max_external_heavy_atoms: 6
+#       allowed_external_elements: [C, N]
+#
+# Example 3: Require exactly one chlorine substituent
+#
+#   core_smarts: "a1aaaa1"
+#   atoms:
+#     C5:
+#       min_external_heavy_atoms: 1
+#       max_external_heavy_atoms: 1
+#       allowed_external_elements: [Cl]
+#
+# =============================================================================
+# Configuration
+# =============================================================================
+
+core_smarts: "c1nccs1"  # ABL_A1 example; null uses the reference molecule as query
+
+# Reference PDB heavy atom names used for alignment, tethering and core RMSD.
+# Example: [C2, C3, C4, C5, S1]
+# Each name must be unique and covered by every reference core SMARTS match.
+# Full core matching, annotation and eligibility remain unchanged.
+# Null or omitted: use the entire core mapping.
+tether_atoms: null
+
+atoms: {}

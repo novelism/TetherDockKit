@@ -1,0 +1,15 @@
+name: tetherdockkit
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.12
+  - numpy
+  - scipy
+  - rdkit=2026.9.1
+  - rdock==24.04.204_legacy
+  - pyyaml
+  - pip
+  - pip:
+      - git+https://github.com/Valdes-Tresanco-MS/AutoDockTools_py3.git

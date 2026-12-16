@@ -4,13 +4,16 @@ from .tdock_config_check import check_docking_options, check_reference_core, che
 import copy
 import os
 import subprocess
+from pathlib import Path
 from numbers import Integral
 
 import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from .tdock_annotation import filter_core_mappings
+from .tdock_annotation import filter_core_mappings, load_core_annotation
+from .tdock_distance import (receptor_atoms, prepare_restraints, create_noe_files,
+                             check_noe_registration, evaluate_distances)
 from .tdock_conf import generate_ring_conf_states, _validate_seed
 from .tdock_config import (
     DEFAULT_CONFIG,
@@ -22,7 +25,9 @@ from .tdock_io import (
     _pdb_atom_coords_from_mol,
     _write_pdbqt_with_coords,
     pdbqt_to_pdb_ref,
-    read_ref_pdb_ligand,
+    prepare_atom_names,
+    restore_rdock_pose,
+    template_atom_indices,
     write_pose_pdb,
     write_pose_sdf,
     mol_to_rdock_sdf_text,
@@ -47,7 +52,7 @@ def embed_product_mol(mol, random_seed=None, conf_generation_timeout=10):
 
 
 def find_core_mappings(mol, m_ref_core, core_query=None, max_matches=10000,
-                       use_chirality=False):
+                       use_chirality=False, direct_position=False, query_order=False):
     """Return unique (ligand_atom_tuple, reference_atom_tuple) mappings.
 
     Match tuples stay in SMARTS query order; final atom-to-atom pairs are
@@ -57,9 +62,10 @@ def find_core_mappings(mol, m_ref_core, core_query=None, max_matches=10000,
         return [(tuple(match), tuple(range(m_ref_core.GetNumAtoms())))
                 for match in mol.GetSubstructMatches(m_ref_core, useChirality=use_chirality)]
 
-    ref_matches = m_ref_core.GetSubstructMatches(
-        core_query, uniquify=False, maxMatches=max_matches + 1,
-        useChirality=use_chirality)
+    ref_matches = ([tuple(range(core_query.GetNumAtoms()))] if direct_position else
+                   m_ref_core.GetSubstructMatches(
+                       core_query, uniquify=False, maxMatches=max_matches + 1,
+                       useChirality=use_chirality))
     mol_matches = mol.GetSubstructMatches(
         core_query, uniquify=False, maxMatches=max_matches + 1,
         useChirality=use_chirality)
@@ -72,12 +78,12 @@ def find_core_mappings(mol, m_ref_core, core_query=None, max_matches=10000,
     seen = set()
     for ref_match in ref_matches:
         for mol_match in mol_matches:
-            key = tuple(sorted(zip(mol_match, ref_match)))
+            key = tuple(zip(mol_match, ref_match)) if query_order else tuple(sorted(zip(mol_match, ref_match)))
             if key in seen:
                 continue
             seen.add(key)
             # Keep one stable ordering by reference index for consistent output.
-            by_ref = sorted(key, key=lambda pair: pair[1])
+            by_ref = key if query_order else sorted(key, key=lambda pair: pair[1])
             mappings.append((tuple(p[0] for p in by_ref),
                              tuple(p[1] for p in by_ref)))
     return mappings
@@ -128,7 +134,7 @@ def _make_result(dock_score=999.9, rmsd_core=99.9, error_code=None,
     rdock_runs=None, error_detail=None):
     result = {
         "dock_score": float(dock_score),
-        "rmsd_core": float(rmsd_core),
+        "rmsd_core": None if rmsd_core is None else float(rmsd_core),
         "error_code": error_code,
         "smiles": smiles,
         "mol": mol,
@@ -227,15 +233,16 @@ def _parse_smina_rmsd(output_text):
 
 
 def _prepare_stereoisomer_template(m_h, ezrs_idx, tmp_id, tmp_dir,
-    prepare_ligand_run):
+    prepare_ligand_run, tmp_files=None):
     tag = "%s_%d" % (tmp_id, ezrs_idx)
     ref_pdb_file = os.path.join(tmp_dir, "template_%s.pdb" % tag)
     template_pdbqt_file = os.path.join(tmp_dir, "template_%s.pdbqt" % tag)
 
+    if tmp_files is not None:
+        tmp_files.extend([ref_pdb_file, template_pdbqt_file])
     Chem.MolToPDBFile(m_h, ref_pdb_file, flavor=4)
-    ref_model_dict = read_ref_pdb_ligand(ref_pdb_file)
-    ref_model = ref_model_dict[1]
 
+    Path(template_pdbqt_file).unlink(missing_ok=True)
     output = subprocess.check_output(
         [prepare_ligand_run, "-l", ref_pdb_file, "-o", template_pdbqt_file,
          "-U", "nphs_lps"],
@@ -249,7 +256,7 @@ def _prepare_stereoisomer_template(m_h, ezrs_idx, tmp_id, tmp_dir,
     except OSError as error:
         raise ValueError(f"{error}; prepare_ligand output: {output}") from error
 
-    return ref_model, template_lines, [ref_pdb_file, template_pdbqt_file]
+    return template_atom_indices(m_h, template_lines), template_lines, [ref_pdb_file, template_pdbqt_file]
 
 
 def _set_cutoff_flag(result, cutoff):
@@ -257,16 +264,22 @@ def _set_cutoff_flag(result, cutoff):
         if result is not None:
             result["rmsd_cutoff_passed"] = None
         return result
-    result["rmsd_cutoff_passed"] = (
-        True if cutoff is None else result["rmsd_core"] <= cutoff
-    )
+    result["rmsd_cutoff_passed"] = (None if result["rmsd_core"] is None else
+        True if cutoff is None else result["rmsd_core"] <= cutoff)
+    result["cutoff_passed"] = all(v is True for v in (result["rmsd_cutoff_passed"], result.get("distance_cutoff_passed")) if v is not None)
     return result
+
+
+def _set_distance_result(result, restraints):
+    distances = evaluate_distances(result["mol"], restraints)
+    result["restraint_distances"] = distances
+    result["distance_cutoff_passed"] = all(d <= r["limit"] for d, r in zip(distances, restraints))
 
 
 def _result_sort_key(result):
     if result.get("error_code") is not None:
         return (2, float("inf"))
-    passed = result.get("rmsd_cutoff_passed") is True
+    passed = result.get("cutoff_passed") is True
     return (0 if passed else 1, result["dock_score"])
 
 
@@ -295,7 +308,7 @@ def _select_best_result(results, cutoff):
 def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
     ezrs_idx, conf_idx, core_idx, random_seed_used, tmp_id, tmp_dir, config,
     rdock_runs, core_rmsd_cutoff, ref_model=None, template_pdbqt_lines=None,
-    keep_tmp=False, ref_match=None):
+    keep_tmp=False, ref_match=None, restraints=None, receptor_prm=None):
     refinement_method = config["refinement"]["method"]
     cutoff = float(core_rmsd_cutoff)
 
@@ -318,10 +331,11 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
             fp.write(mol_to_rdock_sdf_text(m_aligned))
 
         stage = "rDock command"
+        Path(rdock_sd_file).unlink(missing_ok=True)
         rdock_output = subprocess.check_output(
             [
                 config["rdock"]["run"],
-                "-r", config["rdock"]["receptor_prm"],
+                "-r", receptor_prm or config["rdock"]["receptor_prm"],
                 "-p", config["rdock"]["prm"],
                 "-i", test_sd_file,
                 "-o", prefix_rdock,
@@ -331,8 +345,13 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
             universal_newlines=True,
         )
 
+        if restraints:
+            stage = "NOE registration"
+            check_noe_registration(rdock_output, restraints)
         stage = "rDock output parse"
-        suppl = Chem.SDMolSupplier(rdock_sd_file)
+        if not Path(rdock_sd_file).is_file():
+            raise ValueError("rDock did not create an output SD file")
+        suppl = Chem.SDMolSupplier(rdock_sd_file, removeHs=False)
         pose_results = []
 
         for pose_idx, m_d in enumerate(suppl, start=1):
@@ -351,8 +370,8 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
             pose_stage = "rDock pose processing"
             results_smina = None
             try:
-                m_d_h = Chem.AddHs(m_d, addCoords=True)
-                rmsd_core_before = calc_tethered_core_rmsd(
+                m_d_h = restore_rdock_pose(m_aligned, m_d, ref_model)
+                rmsd_core_before = None if m_ref_dock is None else calc_tethered_core_rmsd(
                     m_d_h, m_ref_dock, match, prb_cid=0, ref_cid=0, ref_match=ref_match
                 )
 
@@ -379,6 +398,9 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                         refinement_method=refinement_method,
                         rdock_runs=rdock_runs,
                     )
+                    if restraints:
+                        pose_stage = "distance evaluation"
+                        _set_distance_result(result, restraints)
                     _set_cutoff_flag(result, cutoff)
                     pose_results.append(result)
                     continue
@@ -389,6 +411,8 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                     template_pdbqt_lines, coord_dict, tmp_pdbqt_file
                 )
                 pose_stage = "smina command"
+                Path(tmp_out_pdbqt_file).unlink(missing_ok=True)
+                Path(tmp_out_pdb_file).unlink(missing_ok=True)
                 results_smina = subprocess.check_output(
                     [
                         config["refinement"]["smina_run"],
@@ -402,6 +426,8 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                 )
 
                 pose_stage = "smina output parse"
+                if not Path(tmp_out_pdbqt_file).is_file():
+                    raise ValueError("smina did not create an output PDBQT file")
                 smina_score_after = _parse_smina_affinity(results_smina)
                 smina_pose_rmsd = _parse_smina_rmsd(results_smina)
                 if smina_score_after is None:
@@ -411,12 +437,13 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                 m_dock_h = pdbqt_to_pdb_ref(
                     input_pdbqt_file=tmp_out_pdbqt_file,
                     tmp_pdb_file=tmp_out_pdb_file,
-                    ref_model=ref_model,
+                    reference=m_d_h,
+                    template_indices=ref_model,
                 )
                 if m_dock_h is None:
                     raise ValueError("docking pose conversion error")
 
-                rmsd_core = calc_tethered_core_rmsd(
+                rmsd_core = None if m_ref_dock is None else calc_tethered_core_rmsd(
                     m_dock_h, m_ref_dock, match, prb_cid=0, ref_cid=0, ref_match=ref_match
                 )
                 result = _make_result(
@@ -441,6 +468,9 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                     refinement_method=refinement_method,
                     rdock_runs=rdock_runs,
                 )
+                if restraints:
+                    pose_stage = "distance evaluation"
+                    _set_distance_result(result, restraints)
                 _set_cutoff_flag(result, cutoff)
                 pose_results.append(result)
 
@@ -508,7 +538,7 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
 def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
     config, keep_tmp, random_seed_used, core_rmsd_cutoff, fixed_3d=False,
     core_query=None, core_constraints=None, core_eligible_atoms=None,
-    tether_ref_atoms=None):
+    tether_ref_atoms=None, direct_position=False, distance_restraints=None, receptor=None):
     cutoff = float(core_rmsd_cutoff)
     conf_cfg = config["conformation"]
     refinement_method = config["refinement"]["method"]
@@ -522,7 +552,8 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
             Chem.AssignStereochemistry(match_mol, cleanIt=True, force=True)
         match_mol = Chem.AddHs(match_mol)
         match_list = find_core_mappings(
-            match_mol, m_ref_dock, core_query, use_chirality=True)
+            match_mol, m_ref_dock, core_query, use_chirality=True,
+            direct_position=direct_position, query_order=bool(distance_restraints))
         match_list = filter_core_mappings(match_mol, match_list, core_constraints)
         if core_eligible_atoms is not None:
             eligible = {
@@ -532,7 +563,7 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
             }
             match_list = [(match, ref_match) for match, ref_match in match_list
                           if eligible.issuperset(match)]
-        match_error = None if match_list else "No match to ref"
+        match_error = None if match_list else ("No match to core SMARTS" if core_query is not None else "No match to ref")
     except Exception as error:
         match_error = "Core matching error: %s" % error
 
@@ -641,47 +672,80 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
     core_idx = conf_idx = 1
 
     try:
+        for state in conf_states:
+            prepare_atom_names(state)
         if refinement_method == "smina":
             ref_model, template_pdbqt_lines, template_tmp_files = (
                 _prepare_stereoisomer_template(
                     m_h=conf_states[0], ezrs_idx=ezrs_idx, tmp_id=tmp_id,
                     tmp_dir=tmp_dir,
                     prepare_ligand_run=config["ligand"]["prepare_run"],
+                    tmp_files=template_tmp_files,
                 )
             )
 
-        stage = "core alignment"
         for core_idx, (match, ref_match) in enumerate(match_list, start=1):
-            if tether_ref_atoms is not None:
-                pairs = [(lig_idx, ref_idx) for lig_idx, ref_idx in zip(match, ref_match)
-                         if ref_idx in tether_ref_atoms]
-                match, ref_match = map(tuple, zip(*pairs))
-                core_matches[core_idx - 1]["tether_atoms"] = [
-                    (conf_states[0].GetAtomWithIdx(idx).GetIntProp("_tdock_input_idx")
-                     if core_eligible_atoms is not None else idx) + 1 for idx in match]
-                core_matches[core_idx - 1]["tether_ref_atoms"] = [idx + 1 for idx in ref_match]
-            for conf_idx, m_h in enumerate(conf_states, start=1):
-                m_aligned = align_core_candidate(m_h, m_ref_dock, match, ref_match)
-                all_pose_results.extend(_run_one_aligned_candidate(
-                    m_aligned=m_aligned,
-                    m_ref_dock=m_ref_dock,
-                    match=match,
-                    ref_match=ref_match,
-                    smiles=smiles,
-                    mol_id=mol_id,
-                    ezrs_idx=ezrs_idx,
-                    core_idx=core_idx,
-                    conf_idx=conf_idx,
-                    random_seed_used=random_seed_used,
-                    tmp_id=tmp_id,
-                    tmp_dir=tmp_dir,
-                    config=config,
-                    rdock_runs=rdock_runs,
-                    core_rmsd_cutoff=cutoff,
-                    ref_model=ref_model,
-                    template_pdbqt_lines=template_pdbqt_lines,
-                    keep_tmp=keep_tmp,
+            core_tmp_files = []
+            conf_idx = 1
+            stage = "core alignment"
+            try:
+                restraints = None
+                receptor_prm = None
+                if distance_restraints:
+                    stage = "NOE preparation"
+                    restraints = prepare_restraints(distance_restraints, receptor, conf_states[0], match)
+                    receptor_prm = create_noe_files(config, tmp_dir, "%s_%d_%d" % (tmp_id, ezrs_idx, core_idx),
+                                                    restraints, m_ref_dock is None, core_tmp_files)
+                stage = "core alignment"
+                if tether_ref_atoms is not None:
+                    pairs = [(lig_idx, ref_idx) for lig_idx, ref_idx in zip(match, ref_match)
+                             if ref_idx in tether_ref_atoms]
+                    match, ref_match = map(tuple, zip(*pairs))
+                    core_matches[core_idx - 1]["tether_atoms"] = [
+                        (conf_states[0].GetAtomWithIdx(idx).GetIntProp("_tdock_input_idx")
+                         if core_eligible_atoms is not None else idx) + 1 for idx in match]
+                    core_matches[core_idx - 1]["tether_ref_atoms"] = [idx + 1 for idx in ref_match]
+                for conf_idx, m_h in enumerate(conf_states, start=1):
+                    if m_ref_dock is None:
+                        m_aligned = Chem.Mol(m_h)
+                        if m_aligned.HasProp("TETHERED ATOMS"):
+                            m_aligned.ClearProp("TETHERED ATOMS")
+                    else:
+                        m_aligned = align_core_candidate(m_h, m_ref_dock, match, ref_match)
+                    all_pose_results.extend(_run_one_aligned_candidate(
+                        m_aligned=m_aligned,
+                        m_ref_dock=m_ref_dock,
+                        match=match,
+                        ref_match=ref_match,
+                        smiles=smiles,
+                        mol_id=mol_id,
+                        ezrs_idx=ezrs_idx,
+                        core_idx=core_idx,
+                        conf_idx=conf_idx,
+                        random_seed_used=random_seed_used,
+                        tmp_id=tmp_id,
+                        tmp_dir=tmp_dir,
+                        config=config,
+                        rdock_runs=rdock_runs,
+                        core_rmsd_cutoff=cutoff,
+                        ref_model=ref_model,
+                        template_pdbqt_lines=template_pdbqt_lines,
+                        keep_tmp=keep_tmp, restraints=restraints, receptor_prm=receptor_prm,
+                    ))
+            except Exception as error:
+                all_pose_results.append(_make_result(
+                    error_code="%s error: %s" % (stage, error),
+                    smiles=smiles, mol_id=mol_id, ezrs_idx=ezrs_idx,
+                    conf_idx=conf_idx, core_idx=core_idx, random_seed=random_seed_used,
+                    refinement_method=refinement_method, rdock_runs=rdock_runs,
                 ))
+            finally:
+                if not keep_tmp:
+                    for file_path in core_tmp_files:
+                        try:
+                            os.unlink(file_path)
+                        except FileNotFoundError:
+                            pass
 
     except subprocess.CalledProcessError as error:
         all_pose_results.append(_make_result(
@@ -855,6 +919,8 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
     Every matched ligand core atom must belong to this set. None is unrestricted.
     core_annotation may specify tether_atoms (reference PDB heavy atom names)
     to use only those matched pairs for alignment, rDock tethering and RMSD.
+    Pass m_ref_dock=None with core_annotation.tether_coordinates for direct
+    position tethering; integer keys refer to 1-based SMARTS atom order.
 
     The returned global-best score and indices are independent of score-print/structure-write mode.
     """
@@ -879,8 +945,6 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
 
     if "_config_dir" not in config:
         check_tdock_config(config)
-    core_rmsd_cutoff = check_docking_options(structure_write, core_rmsd_cutoff)
-
     if tmp_id is None:
         tmp_id = mol_id
     tmp_id = str(tmp_id)
@@ -891,8 +955,15 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
 
     random_seed_used = _validate_seed(random_seed)
 
+    if isinstance(core_annotation, (str, os.PathLike)):
+        core_annotation = load_core_annotation(core_annotation)
+    distance_restraints = (core_annotation or {}).get("distance_restraints")
+    receptor = receptor_atoms(config["rdock"]["receptor_prm"]) if distance_restraints else None
+    direct_position = m_ref_dock is None
     m_ref_dock, core_query, core_constraints, tether_ref_atoms = check_reference_core(
         m_ref_dock, core_smarts, core_annotation)
+    core_rmsd_cutoff = check_docking_options(
+        structure_write, 1.0 if m_ref_dock is None else core_rmsd_cutoff)
 
     stereo_analysis = analyze_product_stereo(m)
     if fixed_3d:
@@ -900,7 +971,7 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
             "mol_id": mol_id,
             "ezrs_idx": 1,
             "smiles": Chem.MolToSmiles(
-                m, canonical=False, isomericSmiles=True
+                Chem.RemoveHs(Chem.Mol(m)), canonical=False, isomericSmiles=True
             ),
             "mol": Chem.Mol(m),
         }]
@@ -936,10 +1007,14 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
             core_constraints=core_constraints,
             core_eligible_atoms=core_eligible_atoms,
             tether_ref_atoms=tether_ref_atoms,
+            direct_position=direct_position, distance_restraints=distance_restraints, receptor=receptor,
         )
         ezrs_results.append(result)
         all_results_internal.extend(result["pose_results"])
 
+    if m_ref_dock is None:
+        for result in all_results_internal:
+            result["rmsd_core"] = None
     cutoff = core_rmsd_cutoff
     all_results_internal = _sort_pose_results(
         all_results_internal, cutoff=cutoff, reindex=False
@@ -972,6 +1047,7 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
     best_global = _public_result(best_global_internal)
     bundle = {
         "version": TDOCK_VERSION,
+        "core_index_basis": "SMARTS" if direct_position else "reference",
         "best_score": (
             best_global.get("dock_score") if best_global is not None else None
         ),
@@ -1000,7 +1076,8 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
         "structure_files": [item["path"] for item in structure_writes],
         "refinement_method": config["refinement"]["method"],
         "fixed_3d": bool(fixed_3d),
-        "core_rmsd_cutoff": core_rmsd_cutoff,
+        "core_rmsd_cutoff": None if m_ref_dock is None else core_rmsd_cutoff,
+        "distance_restraints": distance_restraints,
         "random_seed": random_seed_used,
     }
 

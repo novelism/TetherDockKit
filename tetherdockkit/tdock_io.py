@@ -1,4 +1,6 @@
+import math
 import os
+from collections import defaultdict
 
 from rdkit import Chem
 
@@ -9,7 +11,7 @@ def mol_to_rdock_sdf_text(mol):
     Preserve M  CHG and explicitly mirror all representable formal charges.
     """
     charge_codes = {0: 0, 1: 3, 2: 2, 3: 1, -1: 5, -2: 6, -3: 7}
-    text = Chem.SDWriter.GetText(mol, force_v3000=False)
+    text = Chem.SDWriter.GetText(mol, kekulize=True, force_v3000=False)
     lines = text.splitlines(keepends=True)
     if len(lines) < 5 or "V2000" not in lines[3]:
         raise ValueError("rDock requires a V2000 SDF atom block")
@@ -47,6 +49,9 @@ def read_pdbqt_file(pdbqt_file):
         if line[0:6] in {"HETATM", "ATOM  "}:
             atom_name = line[12:16]
             pos = line[30:54]
+            atom_name = atom_name.strip()
+            if atom_name in model_dict[model_num]["HETATM"]:
+                raise ValueError("duplicate PDBQT atom name: %r" % atom_name)
             model_dict[model_num]["HETATM"][atom_name] = pos
 
     return model_dict
@@ -103,7 +108,7 @@ def write_pdb_one_ref(model, ref_atom_dict, ref_conect_dict):
 
     for atom_num in ref_atom_dict:
         atom_line = ref_atom_dict[atom_num]
-        atom_name = atom_line[12:16]
+        atom_name = atom_line[12:16].strip()
         if atom_name in coor_dict:
             total_atom_list.append(atom_num)
             total_line_out += "%s%s%s" % (
@@ -133,42 +138,176 @@ def write_pdb_one_ref(model, ref_atom_dict, ref_conect_dict):
     return total_line_out
 
 
-def pdbqt_to_pdb_ref(input_pdbqt_file, tmp_pdb_file, ref_model):
-    ref_atom_dict, ref_conect_dict = ref_model
-    model_dict = read_pdbqt_file(input_pdbqt_file)
-    model_list = model_dict.keys()
-    num_model = len(model_list)
+def prepare_atom_names(mol):
+    """Keep input heavy names; only rename H if names are not unique.
 
-    with open(tmp_pdb_file, "w") as fp_out:
-        for model_id in model_list:
-            total_line_out = write_pdb_one_ref(
-                model_dict[model_id], ref_atom_dict, ref_conect_dict
-            )
-            if num_model > 1:
-                fp_out.write("MODEL %8d\n" % model_id)
-            fp_out.write(total_line_out)
-            if num_model > 1:
-                fp_out.write("ENDMDL\n")
-        fp_out.write("END\n")
+    RDKit supplies names for atoms without PDB residue information. Store them
+    on the Mol so that the name is not inferred again after docking.
+    """
+    lines = [line for line in Chem.MolToPDBBlock(mol, flavor=4).splitlines()
+             if line[:6] in {"ATOM  ", "HETATM"}]
+    if len(lines) != mol.GetNumAtoms():
+        raise ValueError("PDB atom count mismatch")
+    names = [line[12:16].strip() for line in lines]
+    heavy_names = [names[a.GetIdx()] for a in mol.GetAtoms() if a.GetAtomicNum() != 1]
+    if not all(heavy_names) or len(set(heavy_names)) != len(heavy_names):
+        raise ValueError("missing or duplicate heavy atom name in PDB")
+    rename_h = not all(names) or len(set(names)) != len(names)
+    used = set(heavy_names)
+    h_number = 0
+    for atom, line in zip(mol.GetAtoms(), lines):
+        name = line[12:16]
+        if rename_h and atom.GetAtomicNum() == 1:
+            while True:
+                h_number += 1
+                new_name = "H%d" % h_number
+                if new_name not in used:
+                    break
+            if len(new_name) > 4:
+                raise ValueError("too many hydrogens for unique PDB names")
+            used.add(new_name)
+            name = new_name.ljust(4) if len(new_name) == 4 else (" " + new_name).ljust(4)
+        info = atom.GetPDBResidueInfo()
+        if info is None:
+            atom.SetMonomerInfo(Chem.AtomPDBResidueInfo(
+                name, atom.GetIdx() + 1, residueName=line[17:20],
+                residueNumber=int(line[22:26]), chainId=line[21:22],
+                isHeteroAtom=line[:6] == "HETATM"))
+        elif info.GetName() != name:
+            info.SetName(name)
 
-    m = Chem.MolFromPDBFile(
-        tmp_pdb_file, removeHs=True, proximityBonding=False
-    )
-    if m is None:
-        return None
-    return Chem.AddHs(m, addCoords=True)
+
+def _atom_names(mol):
+    names = [atom.GetPDBResidueInfo().GetName().strip() for atom in mol.GetAtoms()]
+    if not all(names) or len(set(names)) != len(names):
+        raise ValueError("missing or duplicate internal atom name")
+    return names
+
+
+def _heavy_atoms_and_hydrogens(mol):
+    heavy = [a.GetIdx() for a in mol.GetAtoms() if a.GetAtomicNum() != 1]
+    heavy_index = {idx: i for i, idx in enumerate(heavy)}
+    hydrogens = defaultdict(list)
+    for atom in mol.GetAtoms():
+        if atom.GetAtomicNum() != 1:
+            continue
+        neighbors = atom.GetNeighbors()
+        if len(neighbors) != 1 or neighbors[0].GetIdx() not in heavy_index:
+            raise ValueError("hydrogen must have one heavy atom parent")
+        key = (heavy_index[neighbors[0].GetIdx()], atom.GetIsotope())
+        hydrogens[key].append(atom.GetIdx())
+    return heavy, heavy_index, hydrogens
+
+
+def _heavy_signature(mol):
+    heavy, index, _ = _heavy_atoms_and_hydrogens(mol)
+    atoms = [(a.GetAtomicNum(), a.GetIsotope(), a.GetFormalCharge(),
+              a.GetIsAromatic(), a.GetTotalNumHs(includeNeighbors=True))
+             for a in (mol.GetAtomWithIdx(i) for i in heavy)]
+    bonds = sorted((min(index[b.GetBeginAtomIdx()], index[b.GetEndAtomIdx()]),
+                    max(index[b.GetBeginAtomIdx()], index[b.GetEndAtomIdx()]),
+                    str(b.GetBondType())) for b in mol.GetBonds()
+                   if b.GetBeginAtomIdx() in index and b.GetEndAtomIdx() in index)
+    return atoms, bonds
+
+
+def template_atom_indices(mol, template_lines):
+    """Map PDBQT names once, and reject missing/duplicate heavy atoms."""
+    names = _atom_names(mol)
+    by_name = {name: i for i, name in enumerate(names)}
+    mapping = {}
+    for line in template_lines:
+        if line[:6] not in {"ATOM  ", "HETATM"}:
+            continue
+        name = line[12:16].strip()
+        if name in mapping or name not in by_name:
+            raise ValueError("duplicate or unknown PDBQT template atom: %r" % name)
+        mapping[name] = by_name[name]
+    if not set(i for i, a in enumerate(mol.GetAtoms()) if a.GetAtomicNum() != 1).issubset(mapping.values()):
+        raise ValueError("PDBQT template is missing heavy atoms")
+    return mapping
+
+
+def restore_rdock_pose(reference, pose, template_indices=None):
+    """Keep original chemistry/order/names, transfer coordinates by heavy
+    order and H parent. Retained H coordinates take precedence over added H
+    when the PDBQT template retains only part of a parent's H group.
+    """
+    reference_signature = _heavy_signature(reference)
+    if reference_signature != _heavy_signature(pose):
+        raise ValueError("pose heavy atom order, chemistry or H count differs from input")
+    pose_h = Chem.AddHs(pose, addCoords=True)
+    if reference_signature != _heavy_signature(pose_h):
+        raise ValueError("hydrogen addition changed input chemistry")
+    ref_heavy, _, ref_h = _heavy_atoms_and_hydrogens(reference)
+    pose_heavy, _, src_h = _heavy_atoms_and_hydrogens(pose_h)
+    if {k: len(v) for k, v in ref_h.items()} != {k: len(v) for k, v in src_h.items()}:
+        raise ValueError("hydrogen count or parent differs from input")
+    # RDKit AddHs appends new atoms; retained source H precede newly added H.
+    # Keep the original full atom ordering so CORE indices and shared CONECT
+    # remain valid even when the input had interspersed hydrogens.
+    preferred = set((template_indices or {}).values())
+    pairs = list(zip(ref_heavy, pose_heavy))
+    for key, ref_ids in ref_h.items():
+        target = sorted(ref_ids, key=lambda i: (i not in preferred, i))
+        pairs.extend(zip(target, src_h[key]))
+    result = Chem.Mol(reference)
+    conf = result.GetConformer()
+    src = pose_h.GetConformer()
+    for dst_idx, src_idx in pairs:
+        pos = src.GetAtomPosition(src_idx)
+        if not all(math.isfinite(v) for v in pos):
+            raise ValueError("non-finite pose coordinate")
+        conf.SetAtomPosition(dst_idx, pos)
+    for name in pose.GetPropNames():
+        result.SetProp(name, pose.GetProp(name))
+    return result
+
+
+def pdbqt_to_pdb_ref(input_pdbqt_file, tmp_pdb_file, reference, template_indices):
+    """Restore a single smina pose on the original chemical graph.
+
+    Remove only H absent from the PDBQT, then add those H with RDKit. Do
+    not infer bond orders from the intermediate PDB or re-create retained H.
+    """
+    models = [model["HETATM"] for model in read_pdbqt_file(input_pdbqt_file).values()
+              if model["HETATM"]]
+    if len(models) != 1 or set(models[0]) != set(template_indices):
+        raise ValueError("smina PDBQT atom names differ from template")
+    positions = models[0]
+    present = set(template_indices.values())
+    subset = Chem.RWMol(reference)
+    missing_h = defaultdict(int)
+    for atom in reference.GetAtoms():
+        idx = atom.GetIdx()
+        if idx in present:
+            continue
+        if atom.GetAtomicNum() != 1 or atom.GetDegree() != 1:
+            raise ValueError("smina output missing heavy atom or invalid H")
+        if atom.GetIsotope():
+            raise ValueError("cannot regenerate removed isotopic hydrogen")
+        missing_h[atom.GetNeighbors()[0].GetIdx()] += 1
+    for name, idx in template_indices.items():
+        field = positions[name]
+        xyz = [float(field[i:i+8]) for i in (0, 8, 16)]
+        if not all(math.isfinite(v) for v in xyz):
+            raise ValueError("non-finite smina coordinate")
+        subset.GetConformer().SetAtomPosition(idx, xyz)
+    for idx, count in missing_h.items():
+        atom = subset.GetAtomWithIdx(idx)
+        atom.SetNumExplicitHs(atom.GetNumExplicitHs() + count)
+        atom.SetNoImplicit(True)
+    for idx in sorted(set(range(reference.GetNumAtoms())) - present, reverse=True):
+        subset.RemoveAtom(idx)
+    partial = subset.GetMol()
+    Chem.SanitizeMol(partial)
+    Chem.MolToPDBFile(partial, tmp_pdb_file, flavor=4)
+    return restore_rdock_pose(reference, partial, template_indices)
 
 
 def _pdb_atom_coords_from_mol(mol):
-    coord_dict = {}
-    pdb_block = Chem.MolToPDBBlock(mol, flavor=4)
-    for line in pdb_block.splitlines(True):
-        if line[0:6] in {"HETATM", "ATOM  "}:
-            atom_name = line[12:16]
-            if atom_name in coord_dict:
-                raise ValueError("duplicate PDB atom name: %r" % atom_name)
-            coord_dict[atom_name] = line[30:54]
-    return coord_dict
+    return {name: "%8.3f%8.3f%8.3f" % tuple(mol.GetConformer().GetAtomPosition(i))
+            for i, name in enumerate(_atom_names(mol))}
 
 
 def _write_pdbqt_with_coords(template_lines, coord_dict, output_pdbqt_file):
@@ -176,7 +315,7 @@ def _write_pdbqt_with_coords(template_lines, coord_dict, output_pdbqt_file):
     out_lines = []
     for line in template_lines:
         if line[0:6] in {"HETATM", "ATOM  "}:
-            atom_name = line[12:16]
+            atom_name = line[12:16].strip()
             if atom_name not in coord_dict:
                 raise ValueError(
                     "PDBQT template atom %r not found in pose coordinates"
@@ -204,6 +343,10 @@ def _set_sdf_properties(mol, result):
         "CORE_RMSD": result.get("rmsd_core"),
         "RMSD_CUTOFF_PASSED": result.get("rmsd_cutoff_passed"),
     }
+    if result.get("restraint_distances") is not None:
+        props.update({"DISTANCE_%d" % (i+1): d for i,d in enumerate(result["restraint_distances"])})
+        props["DISTANCE_CUTOFF_PASSED"] = result.get("distance_cutoff_passed")
+        props["CUTOFF_PASSED"] = result.get("cutoff_passed")
     for key, value in props.items():
         if value is not None:
             mol.SetProp(key, str(value), computed=False)
@@ -260,6 +403,8 @@ def write_pose_pdb(results, output_pdb_file, multi_model=False):
             raise ValueError("PDB output contains no ATOM/HETATM records")
         if first_conect is None:
             first_conect = conect_lines
+        elif first_conect != conect_lines:
+            raise ValueError("PDB models have inconsistent CONECT records")
         pdb_models.append((model_id, result, atom_lines))
 
     with open(output_pdb_file, "w") as fp:
@@ -269,7 +414,7 @@ def write_pose_pdb(results, output_pdb_file, multi_model=False):
         for model_id, result, _ in pdb_models:
             fp.write(
                 "REMARK MODEL %d EZRS %s CORE %s CONF %s "
-                "SCORE %.3f SCORE_SOURCE %s CORE_RMSD %.3f\n"
+                "SCORE %.3f SCORE_SOURCE %s%s%s\n"
                 % (
                     model_id,
                     result.get("ezrs_idx", "-"),
@@ -277,7 +422,8 @@ def write_pose_pdb(results, output_pdb_file, multi_model=False):
                     result.get("conf_idx", "-"),
                     float(result.get("dock_score")),
                     result.get("score_source") or "-",
-                    float(result.get("rmsd_core")),
+                    " CORE_RMSD %.3f" % result["rmsd_core"] if result.get("rmsd_core") is not None else "",
+                    "".join(" DISTANCE_%d %.3f" % (i+1,d) for i,d in enumerate(result.get("restraint_distances") or [])) + (" STATUS " + ("PASS" if result.get("cutoff_passed") else "FAIL") if result.get("restraint_distances") is not None else ""),
                 )
             )
 

@@ -22,6 +22,8 @@ rdock:
   run: "rbdock"                    # rDock executable
   prm: "dock_tether.prm"           # rDock parameter file
   receptor_prm: "receptor.prm"     # rDock receptor parameter file
+  noe_weight: 5.0                  # NOE scoring weight (distance restraints only)
+  noe_quadratic: true              # Quadratic / linear NOE penalty
   runs_by_conformer:               # rDock runs per conformer; last key applies above it
     1: 20
     2: 10

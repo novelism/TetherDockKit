@@ -1,2 +1,3 @@
 include README.md LICENSE environment.yml
 recursive-include configs *.yaml *.prm
+recursive-include docs *.md

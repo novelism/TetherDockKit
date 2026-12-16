@@ -5,6 +5,7 @@ reference PDB or a ring. Hydrogen atoms are excluded from external checks.
 """
 
 from pathlib import Path
+import math
 import yaml
 from rdkit import Chem
 
@@ -41,28 +42,47 @@ def _validate_atom_rules(name, opts):
             raise ValueError("duplicate %s for %s" % (key, name))
 
 
+def _valid_atom_identifier(name):
+    return (type(name) is int and name > 0) or (isinstance(name, str) and bool(name.strip()))
+
+
 def _validate_annotation(obj):
     if not isinstance(obj, dict):
         raise ValueError("core annotation must be a YAML mapping")
-    unknown = set(obj) - {"core_smarts", "atoms", "tether_atoms"}
+    unknown = set(obj) - {"core_smarts", "atoms", "tether_atoms", "tether_coordinates", "distance_restraints"}
     if unknown:
         raise ValueError("unknown core annotation keys: %s" % sorted(unknown))
     smarts = obj.get("core_smarts")
     if smarts is not None and (not isinstance(smarts, str) or not smarts.strip()):
         raise ValueError("core annotation core_smarts must be a nonempty string")
+    if "distance_restraints" in obj:
+        from .tdock_distance import validate_distance_restraints
+        validate_distance_restraints(obj["distance_restraints"])
+    coordinates = obj.get("tether_coordinates")
+    if coordinates is not None:
+        if not isinstance(coordinates, dict) or not coordinates:
+            raise ValueError("tether_coordinates must be a nonempty mapping")
+        for idx, xyz in coordinates.items():
+            if type(idx) is not int or idx < 1:
+                raise ValueError("tether_coordinates keys must be positive 1-based SMARTS indices")
+            if (not isinstance(xyz, (list, tuple)) or len(xyz) != 3 or
+                    any(type(v) not in (int, float) or not math.isfinite(v) for v in xyz)):
+                raise ValueError("tether_coordinates values must contain three finite numbers")
+        if obj.get("tether_atoms") is not None:
+            raise ValueError("tether_coordinates and tether_atoms cannot both be specified")
     tether_atoms = obj.get("tether_atoms")
     if tether_atoms is not None:
         if (not isinstance(tether_atoms, list) or not tether_atoms
-                or any(not isinstance(name, str) or not name.strip() for name in tether_atoms)):
-            raise ValueError("tether_atoms must be a nonempty list of reference atom names")
+                or any(not _valid_atom_identifier(name) for name in tether_atoms)):
+            raise ValueError("tether_atoms must be a nonempty list of reference atom names or positive integer indices")
         if len(set(tether_atoms)) != len(tether_atoms):
             raise ValueError("duplicate atom name in tether_atoms")
     atoms = obj.get("atoms", {})
     if not isinstance(atoms, dict):
         raise ValueError("core annotation atoms must be a mapping")
     for name, opts in atoms.items():
-        if not isinstance(name, str) or not name.strip():
-            raise ValueError("annotation atom identifier must be a string")
+        if not _valid_atom_identifier(name) or (coordinates is not None and type(name) is not int):
+            raise ValueError("annotation atom identifier must be a name or positive integer (integer only in direct mode)")
         _validate_atom_rules(name, opts)
     return obj
 
@@ -113,26 +133,38 @@ def _resolve_atom_name(names, name):
 
 
 def resolve_tether_atoms(ref_mol, annotation):
-    """Resolve optional reference PDB atom names to 0-based indices."""
+    """Resolve optional reference PDB atom names or integers to 0-based indices."""
     if annotation is None:
         return None
     _validate_annotation(annotation)
     if annotation.get("tether_atoms") is None:
         return None
     names = _reference_atom_names(ref_mol)
-    return {_resolve_atom_name(names, name) for name in annotation["tether_atoms"]}
+    resolved = []
+    for name in annotation["tether_atoms"]:
+        # Keep legacy PDB names; integer keys use RDKit reference order.
+        if type(name) is int:
+            idx = name - 1
+            if idx >= ref_mol.GetNumAtoms() or ref_mol.GetAtomWithIdx(idx).GetAtomicNum() == 1:
+                raise ValueError("invalid tether heavy atom index: %s" % name)
+        else:
+            idx = _resolve_atom_name(names, name)
+        resolved.append(idx)
+    if len(set(resolved)) != len(resolved):
+        raise ValueError("same tether atom specified more than once")
+    return set(resolved)
 
 
 def resolve_atom_constraints(ref_mol, annotation):
-    """Translate atom names / index_N identifiers to 0-based reference indices."""
+    """Translate atom names, integers or index_N identifiers to 0-based indices."""
     if not annotation or not annotation.get("atoms"):
         return {}
     _validate_annotation(annotation)
     names = _reference_atom_names(ref_mol)
     resolved = {}
     for key, options in annotation["atoms"].items():
-        if key.startswith("index_"):
-            suffix = key[len("index_"):]
+        if type(key) is int or key.startswith("index_"):
+            suffix = str(key) if type(key) is int else key[len("index_"):]
             if not suffix.isdecimal() or int(suffix) <= 0:
                 raise ValueError("invalid atom index identifier: %s" % key)
             idx = int(suffix) - 1

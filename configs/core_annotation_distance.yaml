@@ -1,0 +1,10 @@
+# Distance-only example for the ABL1 receptor containing MET318.
+# No reference ligand PDB. Atom indices refer to core SMARTS (1-based).
+core_smarts: "[nH0;+0]"
+distance_restraints:
+  - ligand_atoms: [1]
+    ligand_mode: MIN
+    receptor_atoms: ["MET_318:N"]
+    receptor_mode: MIN
+    restraint_distance: 3.5
+atoms: {}

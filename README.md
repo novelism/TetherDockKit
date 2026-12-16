@@ -2,7 +2,7 @@
 
 TetherDockKit is an automated tethered molecular docking toolkit for virtual screening and de novo molecular design.
 
-It supports E/Z and R/S stereoisomer enumeration, ring conformational sampling, multiple core matching, core annotations, partial tethering, rDock docking, and optional smina refinement. Both single-molecule and parallel batch docking are supported through command-line interfaces and a Python API.
+It supports E/Z and R/S stereoisomer enumeration, ring conformational sampling, multiple core matching, core annotations, partial tethering, direct position tethering, NOE distance restraints (development extension), rDock docking, and optional smina refinement. Both single-molecule and parallel batch docking are supported through command-line interfaces and a Python API.
 
 ## Installation
 
@@ -12,7 +12,12 @@ conda activate tetherdockkit
 pip install .
 ```
 
-The provided Conda environment specifies the dependency versions for installation; minimum supported dependency versions have not been established. It installs rDock and AutoDockTools separately from the TetherDockKit Python package. If using smina refinement, download the upstream Linux static binary (not bundled):
+The provided Conda environment specifies the dependency versions for installation; minimum supported dependency versions have not been established. It installs AutoDockTools separately from the TetherDockKit Python package. rDock must be installed separately using one of the following routes:
+
+- **Conda (position tethering):** `conda install -c conda-forge -c bioconda rdock=24.04.204_legacy`. This known package does not support distance restraints correctly.
+- **Source build (position and distance):** use a build containing the NOE atom-name fix (`57b6db3` or equivalent). See [Installation guide](docs/INSTALLATION.md) for compilation, environment variables and compatibility checks. Future fixed binary packages may also be used after verification.
+
+If using smina refinement, download the upstream Linux static binary (not bundled):
 
 ```bash
 wget https://downloads.sourceforge.net/project/smina/smina.static -O "$CONDA_PREFIX/bin/smina.static"
@@ -38,6 +43,45 @@ import tetherdockkit as tdock
 
 Public functions: `load_tether_config`, `tether_dock`, `select_score_results`. The single-molecule API accepts RDKit Mol objects. Caller programs can manage their own multiprocessing.
 
+## Direct position tethering (development extension)
+
+A reference ligand PDB is not required when the core annotation supplies direct XYZ coordinates. Use coordinates in the receptor coordinate frame, in Angstrom. For example:
+
+```yaml
+core_smarts: "[c]C(=O)"
+tether_coordinates:
+  3: [45.081, 81.680, 37.982]
+atoms: {}
+```
+
+```bash
+run_tdock.py 'CC(=O)c1ccccc1' --core-annotation direct.yaml
+run_tdock_batch.py molecules.csv --core-annotation direct.yaml --num-workers 4
+```
+
+In the Python API pass `m_ref_dock=None` to `tether_dock` or `BatchDocking`, with `core_annotation` as a YAML path or dictionary. In direct mode, `tether_coordinates` and `atoms` use unquoted integer keys (1-based SMARTS atom order). The complete SMARTS is matched; only the atoms with supplied coordinates are aligned and tethered, and only these atoms enter final core RMSD. Existing annotation and core eligibility still apply to the full match. A single tether atom has RMSD equal to its distance from the target point. Multiple atoms use the existing RMSD, not a maximum per-atom distance. Do not specify a reference PDB or non-null `tether_atoms` in direct mode. In reference mode, integer indices may also be used alongside existing PDB names (and legacy `index_N` annotation keys).
+
+The rDock receptor `.prm` controls translation and rotation independently; TDock does not change those parameters. For one tether atom, consider `ROT_MODE FREE`; a single-atom position tether has been run successfully by the developer, but its sampling efficiency may be poor; two-atom behavior has not been verified. The final `--core-rmsd-cutoff` is independent of rDock motion settings and is applied after optional refinement. The direct-position extension passed simulated-engine regression tests; a developer-side rDock test confirmed single-atom tethering.
+
+## Distance restraints (development extension)
+
+Requires an rDock build containing commit `57b6db3` (2024-09-05, removal of `std::ends`). The Bioconda `24.04.204_legacy` release cannot match the generated ligand atom names correctly. The developer verified NOE registration and single-atom scoring using a locally compiled main-branch build reporting `v26.12-alpha`. See [installation](docs/INSTALLATION.md) and [distance restraint usage](docs/DISTANCE_RESTRAINT.md). The TDock integration has passed simulated-engine tests, not real-engine end-to-end validation.
+
+```yaml
+core_smarts: "[nH0;+0]"
+distance_restraints:
+  - ligand_atoms: [1]
+    receptor_atoms: ["MET_318:N"]
+    restraint_distance: 3.5
+atoms: {}
+```
+
+```bash
+run_tdock.py 'c1ccncc1' --core-annotation core_annotation_distance.yaml
+```
+
+Use one common SMARTS, with one or more independent restraints. `ligand_mode` and `receptor_mode` each default to `MIN`; `MAX` and `MEAN` (center of mass) are supported. The ligand group is reduced before the receptor group. Indices refer to the SMARTS order, not the ligand's SDF indices. The same `restraint_distance` is the rDock penalty threshold and final TDock distance cutoff. Distance-only mode uses free ligand sampling and ignores `--core-rmsd-cutoff`. Position + distance mode requires both cutoffs. Final distances are evaluated after optional refinement using fixed receptor input coordinates. See the manual for limitations, temporary-file behavior, and output fields.
+
 ## Batch docking
 
 ```csv
@@ -50,7 +94,7 @@ M000002,CCNc1ccccc1
 run_tdock_batch.py molecules.csv mol_ref_core.pdb --num-workers 16
 ```
 
-The only required arguments are the CSV and reference PDB. By default the method settings are read from `tether_dock.yaml` in the current working directory; `--config` overrides this path. The same core SMARTS, annotation, RMSD cutoff, seed, and temporary-file options as the single runner are available. `--core-annotation core_annotation.yaml` is optional. `--core-eligible-atoms` uses the same 1-based input indices for every molecule, so use it only if that constraint is meaningful for the whole batch.
+The CSV and reference PDB are required in reference mode. Direct position and distance-only modes omit the reference PDB and require the appropriate core annotation. By default the method settings are read from `tether_dock.yaml` in the current working directory; `--config` overrides this path. The same core SMARTS, annotation, RMSD cutoff, seed, and temporary-file options as the single runner are available. `--core-annotation core_annotation.yaml` is optional. `--core-eligible-atoms` uses the same 1-based input indices for every molecule, so use it only if that constraint is meaningful for the whole batch.
 
 `--num-workers` defaults to 1 (serial); 0 selects the logical CPUs available to the process, using `process_cpu_count`, Linux CPU affinity, or `cpu_count` as available. The actual worker count is capped at the number of molecules. This is not a guarantee of scheduler CPU-quota detection; specify a worker count explicitly when needed.
 

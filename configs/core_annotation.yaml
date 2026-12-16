@@ -38,7 +38,8 @@
 #
 #   Atom identification:
 #     C5:      PDB atom name "C5"
-#     index_5: 5th atom in the RDKit reference molecule (1-based)
+#     5:       5th atom in the RDKit reference molecule (1-based)
+#     index_5: legacy equivalent of integer 5 (atoms mapping only)
 #
 #   Atom names must uniquely identify reference heavy atoms.
 #   All annotated atoms must be included in every reference SMARTS match.
@@ -114,11 +115,20 @@
 
 core_smarts: "c1nccs1"  # ABL_A1 example; null uses the reference molecule as query
 
-# Reference PDB heavy atom names used for alignment, tethering and core RMSD.
+# Reference PDB heavy atom names or integer indices for alignment, tethering and RMSD.
 # Example: [C2, C3, C4, C5, S1]
 # Each name must be unique and covered by every reference core SMARTS match.
 # Full core matching, annotation and eligibility remain unchanged.
 # Null or omitted: use the entire core mapping.
 tether_atoms: null
+
+# Direct position mode: omit reference PDB on CLI or pass m_ref_dock=None in API.
+# Requires core SMARTS. Keys in tether_coordinates and atoms are 1-based
+# SMARTS atom indices (unquoted integers). Only supplied XYZ coordinates
+# are used for alignment, rDock tethering and final core RMSD.
+# All SMARTS atoms still participate in matching and annotation.
+# Do not combine with a reference PDB or non-null tether_atoms.
+# Example: core_smarts: "[c]C(=O)"; tether_coordinates: {3: [45.081, 81.680, 37.982]}
+tether_coordinates: null
 
 atoms: {}

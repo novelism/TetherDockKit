@@ -17,10 +17,12 @@ def _print_table(rows):
         print("No result")
         return
 
-    headers = ["RANK", "EZRS", "CORE", "CONF", "score", "core_rmsd", "cutoff"]
+    show_rmsd = any(row.get("rmsd_core") is not None for row in rows)
+    n_dist = max((len(row.get("restraint_distances") or []) for row in rows), default=0)
+    headers = ["RANK", "EZRS", "CORE", "CONF", "score"] + (["core_rmsd"] if show_rmsd else []) + ["distance_%d" % (i+1) for i in range(n_dist)] + ["cutoff"]
     table = []
     for row in rows:
-        passed = row.get("rmsd_cutoff_passed")
+        passed = row.get("cutoff_passed")
         cutoff = "PASS" if passed is True else "FAIL" if passed is False else "-"
         table.append([
             str(row.get("rank") or "-"),
@@ -28,9 +30,9 @@ def _print_table(rows):
             str(row.get("core_idx", "-")),
             str(row.get("conf_idx", "-")),
             _fmt_float(row.get("dock_score")),
-            _fmt_float(row.get("rmsd_core")),
-            cutoff,
-        ])
+        ] + ([_fmt_float(row.get("rmsd_core"))] if show_rmsd else []) +
+            [_fmt_float(v) for v in (row.get("restraint_distances") or [])] +
+            ["-"] * (n_dist - len(row.get("restraint_distances") or [])) + [cutoff])
 
     widths = [len(x) for x in headers]
     for row in table:
@@ -54,7 +56,7 @@ def _score_source_text(rows):
     return " / ".join(sources)
 
 
-def _print_run_settings(entry, args, config):
+def _print_run_settings(entry, args, config, distance_restraints=None):
     conf = config["conformation"]
     rdock = config["rdock"]
     refinement = config["refinement"]
@@ -98,17 +100,22 @@ def _print_run_settings(entry, args, config):
     if refinement["method"] == "smina":
         print("smina run        : %s" % refinement["smina_run"])
         print("smina config     : %s" % refinement["smina_config_file"])
-    print("RMSD cutoff      : %s Angstrom" % args.core_rmsd_cutoff)
+    cutoff = args.core_rmsd_cutoff
+    print("RMSD cutoff      : %s" % ("not applied" if cutoff is None else "%s Angstrom" % cutoff))
+    if distance_restraints:
+        print("Distance restraints:")
+        for i, r in enumerate(distance_restraints, 1):
+            print("  %d: receptor %s %s; SMARTS %s %s; distance %g Angstrom" % (
+                i, r.get("receptor_mode", "MIN"), ",".join(r["receptor_atoms"]),
+                r.get("ligand_mode", "MIN"), ",".join(map(str, r["ligand_atoms"])),
+                r["restraint_distance"]))
+        print("NOE weight       : %s" % rdock["noe_weight"])
+        print("NOE quadratic    : %s" % ("on" if rdock["noe_quadratic"] else "off"))
     print("Score print       : %s" % args.score_print)
     print("Structure write : %s" % args.structure_write)
     print("keep_tmp         : %s" % ("on" if args.keep_tmp else "off"))
     if fixed_3d:
         print("Hydrogen handling: preserve input atoms; add missing H with RDKit coordinates")
-        if entry["input_format"] == "PDB":
-            print(
-                "WARNING: PDB bond-order/protonation information may be incomplete; "
-                "input preparation remains the user's responsibility."
-            )
     print()
 
 
@@ -118,6 +125,8 @@ def _print_analysis(bundle, mapped_smiles=False):
         return
 
     print("EZRS states / core matches")
+    if bundle.get("core_index_basis") == "SMARTS":
+        print("Reference index basis: SMARTS atom order (1-based)")
     for result in ezrs_results:
         print("EZRS %s: %s" % (result.get("ezrs_idx", "-"), result.get("smiles", "-")))
         if mapped_smiles:
@@ -131,6 +140,8 @@ def _print_analysis(bundle, mapped_smiles=False):
             if "tether_atoms" in match:
                 tether = ",".join(str(x) for x in match["tether_atoms"])
                 print("    Tether atoms (1-based): %s" % tether)
+                if bundle.get("core_index_basis") == "SMARTS":
+                    print("    Tether SMARTS indices: %s" % ",".join(str(x) for x in match["tether_ref_atoms"]))
     print()
 
     print("CONF states")
@@ -173,7 +184,7 @@ def _print_summary(bundle, elapsed):
     rows = bundle["all_results"]
     successful = [row for row in rows if row.get("error_code") is None]
     cutoff_passed = [
-        row for row in successful if row.get("rmsd_cutoff_passed") is True
+        row for row in successful if row.get("cutoff_passed") is True
     ]
 
     best = bundle.get("best_global") or {}

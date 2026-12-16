@@ -32,6 +32,8 @@ DEFAULT_CONFIG = {
         "run": "rbdock",
         "prm": "dock_tether.prm",
         "receptor_prm": "receptor.prm",
+        "noe_weight": 5.0,
+        "noe_quadratic": True,
         "runs_by_conformer": {
             1: 20,
             2: 10,

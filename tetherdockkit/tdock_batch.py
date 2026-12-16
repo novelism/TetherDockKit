@@ -68,8 +68,14 @@ def _dock_molecule(mol_id, smiles, m_ref_dock, config, options):
     start = time.monotonic()
     mol = Chem.MolFromSmiles(smiles) if smiles.strip() else None
     if mol is None or not mol.GetNumAtoms():
+        annotation = options.get('core_annotation') or {}
+        distance_only = (m_ref_dock is None and annotation.get('distance_restraints')
+                         and not annotation.get('tether_coordinates'))
         bundle = _invalid_smiles_result(mol_id, smiles, config, options['random_seed'],
-                                        options['core_rmsd_cutoff'])
+                                        None if distance_only else options['core_rmsd_cutoff'])
+        bundle['distance_restraints'] = annotation.get('distance_restraints')
+        if bundle['core_rmsd_cutoff'] is None:
+            bundle['all_results'][0]['rmsd_core'] = None
     else:
         bundle = tether_dock(m=mol, m_ref_dock=m_ref_dock, mol_id=mol_id, config=config,
                             tmp_dir=options['tmp_dir'], out_dir=options['structure_dir'],
@@ -89,9 +95,9 @@ def _dock_molecule(mol_id, smiles, m_ref_dock, config, options):
 def print_molecule_report(mol_id, bundle, config, options, score_mode):
     entry = dict(mol_id=mol_id, input_format='SMILES', coordinates='none', fixed_3d=False)
     args = SimpleNamespace(config=config.get('_config_file', '<dictionary>'),
-                           core_rmsd_cutoff=options['core_rmsd_cutoff'], score_print=score_mode,
+                           core_rmsd_cutoff=bundle.get('core_rmsd_cutoff'), score_print=score_mode,
                            structure_write=options['structure_write'], keep_tmp=options['keep_tmp'])
-    _print_run_settings(entry, args, config)
+    _print_run_settings(entry, args, config, bundle.get("distance_restraints"))
     print_docking_result(bundle, score_mode, options['mapped_smiles'], bundle['elapsed_seconds'])
 
 
@@ -122,9 +128,10 @@ class BatchDocking:
         self.core_annotation = (load_core_annotation(core_annotation)
                                 if isinstance(core_annotation, (str, os.PathLike)) else core_annotation)
         self.core_smarts = resolve_core_smarts(core_smarts, self.core_annotation)
-        self.m_ref_dock = check_reference_core(m_ref_dock, self.core_smarts, self.core_annotation)[0]
+        checked_ref = check_reference_core(m_ref_dock, self.core_smarts, self.core_annotation)[0]
+        self.m_ref_dock = checked_ref if m_ref_dock is not None else None
         self.core_eligible_atoms = None if core_eligible_atoms is None else tuple(core_eligible_atoms)
-        self.core_rmsd_cutoff = check_docking_options('none', core_rmsd_cutoff)
+        self.core_rmsd_cutoff = check_docking_options('none', 1.0 if checked_ref is None else core_rmsd_cutoff)
         self.random_seed = _validate_seed(random_seed)
 
     def run(self, molecules, *, out_dir='dock', tmp_dir='tmp', keep_tmp=False,

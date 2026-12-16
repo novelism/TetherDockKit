@@ -53,6 +53,11 @@ def check_tdock_values(config):
     if type(timeout) is not int or timeout < 0:
         raise ValueError("conformation.conf_generation_timeout must be a nonnegative integer")
 
+    weight = config["rdock"]["noe_weight"]
+    if type(weight) not in (int, float) or not math.isfinite(weight) or weight <= 0:
+        raise ValueError("rdock.noe_weight must be positive and finite")
+    if type(config["rdock"]["noe_quadratic"]) is not bool:
+        raise ValueError("rdock.noe_quadratic must be boolean")
     return config
 
 
@@ -79,21 +84,54 @@ def check_docking_options(structure_write, core_rmsd_cutoff):
 def check_reference_core(m_ref_dock, core_smarts=None, core_annotation=None):
     from rdkit import Chem
     from .tdock_annotation import (load_core_annotation, resolve_core_smarts,
-        resolve_atom_constraints, resolve_tether_atoms)
-    # PDB import may leave double-bond stereo unspecified even with 3D
-    # coordinates. Recover perceivable stereo without overwriting existing tags.
-    m_ref_dock = Chem.Mol(m_ref_dock)
-    if m_ref_dock.GetNumConformers() and m_ref_dock.GetConformer().Is3D():
-        Chem.AssignStereochemistryFrom3D(m_ref_dock, replaceExistingTags=False)
-
+        resolve_atom_constraints, resolve_tether_atoms, _validate_annotation)
     annotation = (load_core_annotation(core_annotation) if isinstance(core_annotation, (str, os.PathLike))
                   else core_annotation)
+    if annotation is not None:
+        _validate_annotation(annotation)
     core_smarts = resolve_core_smarts(core_smarts, annotation)
-    core_constraints = resolve_atom_constraints(m_ref_dock, annotation)
-    tether_ref_atoms = resolve_tether_atoms(m_ref_dock, annotation)
     core_query = Chem.MolFromSmarts(core_smarts) if core_smarts is not None else None
     if core_smarts is not None and core_query is None:
         raise ValueError(f"invalid core SMARTS: {core_smarts!r}")
+    coordinates = annotation.get("tether_coordinates") if annotation else None
+    distance = annotation.get("distance_restraints") if annotation else None
+    if distance is not None:
+        from .tdock_distance import validate_distance_restraints
+        if core_query is None or not core_query.GetNumAtoms():
+            raise ValueError("distance_restraints requires core SMARTS")
+        validate_distance_restraints(distance, core_query.GetNumAtoms())
+    if distance is not None and m_ref_dock is None and coordinates is None:
+        if annotation.get("tether_atoms") is not None:
+            raise ValueError("tether_atoms requires position tethering")
+        if any(type(k) is not int for k in annotation.get("atoms", {})):
+            raise ValueError("distance-only annotation requires integer SMARTS indices")
+        return None, core_query, resolve_atom_constraints(core_query, annotation), None
+    if coordinates is not None:
+        if m_ref_dock is not None:
+            raise ValueError("reference PDB and tether_coordinates cannot both be specified")
+        if core_query is None or not core_query.GetNumAtoms():
+            raise ValueError("tether_coordinates requires nonempty core SMARTS")
+        size = core_query.GetNumAtoms()
+        if any(idx > size for idx in coordinates):
+            raise ValueError("tether_coordinates SMARTS atom index out of range")
+        ref = Chem.RWMol()
+        for _ in range(size):
+            ref.AddAtom(Chem.Atom(0))
+        ref = ref.GetMol()
+        conf = Chem.Conformer(size)
+        for idx, xyz in coordinates.items():
+            conf.SetAtomPosition(idx - 1, tuple(float(v) for v in xyz))
+        ref.AddConformer(conf)
+        constraints = resolve_atom_constraints(ref, annotation)
+        return ref, core_query, constraints, {idx - 1 for idx in coordinates}
+    if m_ref_dock is None:
+        raise ValueError("reference PDB or tether_coordinates is required")
+    # Recover perceivable PDB stereo without overwriting existing tags.
+    m_ref_dock = Chem.Mol(m_ref_dock)
+    if m_ref_dock.GetNumConformers() and m_ref_dock.GetConformer().Is3D():
+        Chem.AssignStereochemistryFrom3D(m_ref_dock, replaceExistingTags=False)
+    core_constraints = resolve_atom_constraints(m_ref_dock, annotation)
+    tether_ref_atoms = resolve_tether_atoms(m_ref_dock, annotation)
     # Validate the reference query once; ligand non-matches remain ordinary failures.
     if core_query is not None:
         ref_matches = m_ref_dock.GetSubstructMatches(core_query, uniquify=False, useChirality=True)

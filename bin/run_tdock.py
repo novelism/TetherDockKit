@@ -207,6 +207,7 @@ def _load_inputs(value, input_type, mol_id_override=None):
     if not _is_3d(mol):
         raise ValueError("PDB ligand input must contain 3D coordinates")
     Chem.AssignStereochemistryFrom3D(mol, replaceExistingTags=False)
+    Chem.AssignStereochemistry(mol, cleanIt=True, force=True)
     return [{
         "mol": mol,
         "mol_id": override or stem,
@@ -227,9 +228,9 @@ def main():
         "ligand",
         help="Ligand SMILES or .mol/.sdf/.sd/.pdb file",
     )
-    parser.add_argument("ref_pdb_file", help="Reference tether-core PDB file")
+    parser.add_argument("ref_pdb_file", nargs="?", help="Reference tether-core PDB file; omit for direct coordinates or distance-only restraints")
     parser.add_argument("--core-annotation", default=None,
-        help="Optional YAML with core_smarts, atom constraints and tether_atoms")
+        help="Optional YAML with core_smarts, atom constraints, tether_atoms or tether_coordinates")
     parser.add_argument("--core-eligible-atoms", default=None,
         help="Comma-separated 1-based atom indices in the input molecule (parsed atom order, "
              "not canonical SMILES). All matched core atoms must belong to this set. "
@@ -268,7 +269,7 @@ def main():
         help="Saved final structures (standalone default: all)",
     )
     parser.add_argument(
-        "--core-rmsd-cutoff", type=float, default=1.0,
+        "--core-rmsd-cutoff", type=float, default=None,
         help="Maximum tether-core RMSD in Angstrom (default: 1.0)",
     )
     parser.add_argument(
@@ -282,6 +283,10 @@ def main():
     # caught here so that programming/runtime failures remain debuggable.
     try:
         annotation = load_core_annotation(args.core_annotation) if args.core_annotation else None
+        distance_only = bool(annotation and annotation.get("distance_restraints") and not args.ref_pdb_file and not annotation.get("tether_coordinates"))
+        if distance_only and args.core_rmsd_cutoff is not None:
+            print("WARNING: --core-rmsd-cutoff ignored in distance-only mode", file=sys.stderr)
+        if distance_only or args.core_rmsd_cutoff is None: args.core_rmsd_cutoff = 1.0
         resolved_smarts = resolve_core_smarts(args.core_smarts, annotation)
         config = load_tether_config(args.config)
         entries = _load_inputs(args.ligand, args.input_type, args.mol_id)
@@ -294,18 +299,22 @@ def main():
                     raise ValueError("--core-eligible-atoms: 1-based atom index out of range "
                                      "for input %s" % entry["mol_id"])
 
-        ref_path = Path(args.ref_pdb_file)
-        if not ref_path.is_file():
-            raise FileNotFoundError(
-                f"reference tether-core PDB file not found: {args.ref_pdb_file}"
+        m_ref = None
+        if args.ref_pdb_file is not None:
+            if annotation and annotation.get("tether_coordinates") is not None:
+                raise ValueError("reference PDB and tether_coordinates cannot both be specified")
+            ref_path = Path(args.ref_pdb_file)
+            if not ref_path.is_file():
+                raise FileNotFoundError(
+                    f"reference tether-core PDB file not found: {args.ref_pdb_file}"
+                )
+            m_ref = Chem.MolFromPDBFile(
+                str(ref_path), removeHs=True, proximityBonding=False
             )
-        m_ref = Chem.MolFromPDBFile(
-            str(ref_path), removeHs=True, proximityBonding=False
-        )
-        if m_ref is None:
-            raise ValueError(
-                f"failed to read reference tether-core PDB file: {args.ref_pdb_file}"
-            )
+            if m_ref is None:
+                raise ValueError(
+                    f"failed to read reference tether-core PDB file: {args.ref_pdb_file}"
+                )
         check_docking_options(args.structure_write, args.core_rmsd_cutoff)
         check_reference_core(m_ref, resolved_smarts, annotation)
     except (FileNotFoundError, ValueError, OSError) as exc:
@@ -321,7 +330,10 @@ def main():
             print("=" * 72)
 
         start = time.time()
-        _print_run_settings(entry, args, config)
+        saved_cutoff = args.core_rmsd_cutoff
+        if distance_only: args.core_rmsd_cutoff = None
+        _print_run_settings(entry, args, config, (annotation or {}).get("distance_restraints"))
+        args.core_rmsd_cutoff = saved_cutoff
 
         bundle = tether_dock(
             m=entry["mol"],

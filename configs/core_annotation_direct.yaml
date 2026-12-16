@@ -1,0 +1,7 @@
+# Direct position tethering example (ABL1, aligned 2GQG coordinate frame).
+# Omit reference PDB. Use coordinates in the receptor coordinate frame.
+# Integer keys refer to the SMARTS atom order (1-based).
+core_smarts: "[nH0;+0]"
+tether_coordinates:
+  1: [45.081, 81.680, 37.982]
+atoms: {}

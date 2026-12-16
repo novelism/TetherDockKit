@@ -8,7 +8,6 @@ dependencies:
   - numpy
   - scipy
   - rdkit=2026.9.1
-  - rdock==24.04.204_legacy
   - pyyaml
   - pip
   - pip:

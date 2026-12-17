@@ -1,5 +1,7 @@
 # Distance-only example for the ABL1 receptor containing MET318.
-# No reference ligand PDB. Atom indices refer to core SMARTS (1-based).
+# Omit the reference PDB. Atom indices refer to core SMARTS (1-based).
+# Requires an rDock build with the NOE atom-name fix (see docs/INSTALLATION.md).
+# The distance in Angstrom is an upper-bound restraint and final cutoff.
 core_smarts: "[nH0;+0]"
 distance_restraints:
   - ligand_atoms: [1]

@@ -21,6 +21,8 @@ conformation:
 rdock:
   run: "rbdock"                    # rDock executable
   prm: "dock_tether.prm"           # rDock parameter file
+  # dock_tether.prm: reduced search for subsequent smina refinement.
+  # dock_tether_full.prm: extended search recommended for rDock-only docking.
   receptor_prm: "receptor.prm"     # rDock receptor parameter file
   noe_weight: 5.0                  # NOE scoring weight (distance restraints only)
   noe_quadratic: true              # Quadratic / linear NOE penalty

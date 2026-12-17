@@ -1,0 +1,40 @@
+# =========================================================
+# Tethered docking configuration
+# =========================================================
+
+ezrs:
+  enabled: true                    # Enumerate unspecified R/S and E/Z states
+
+conformation:
+  enabled: true                    # Enumerate high-barrier ring conformational states
+  num_samples: 30                  # Number of ETKDG conformers requested
+  conf_generation_timeout: 10      # Total ETKDG time limit in seconds (0: unlimited)
+  max_states: 5                    # Maximum conformational states retained
+  uff_iters: 300                   # Maximum UFF optimization iterations
+  descriptor: "plane"              # plane / torsion
+  plane_cutoff: 0.15               # Plane clustering cutoff (Angstrom)
+  torsion_cutoff: 15.0             # Torsion clustering cutoff (degree)
+  symmetry: true                   # Account for molecular symmetry
+  selection: "diversity"           # diversity / uff
+  stereo_qc: false                 # Check preservation of specified stereochemistry
+
+rdock:
+  run: "rbdock"                    # rDock executable
+  prm: "dock_tether.prm"           # rDock parameter file
+  receptor_prm: "receptor.prm"     # rDock receptor parameter file
+  noe_weight: 5.0                  # NOE scoring weight (distance restraints only)
+  noe_quadratic: true              # Quadratic / linear NOE penalty
+  runs_by_conformer:               # rDock runs per conformer; last key applies above it
+    1: 20
+    2: 10
+    3: 7
+    4: 5
+    5: 4
+
+refinement:
+  method: "smina"                  # none / smina
+  smina_run: "smina.static"        # smina executable
+  smina_config_file: "config.txt"  # smina configuration file
+
+ligand:
+  prepare_run: "prepare_ligand4"   # Ligand preparation executable

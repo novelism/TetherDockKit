@@ -1,0 +1,29 @@
+# Omit the reference PDB. Coordinates are in the receptor frame (Angstrom).
+# Integer keys in tether_coordinates and atoms refer to the 1-based SMARTS atom order.
+# Only atoms listed in tether_coordinates are tethered; do not specify tether_atoms.
+# Atom rules also apply to non-tethered matched atoms.
+# Conformers are generated first and then rigidly aligned.
+# External heavy atoms are outside the full SMARTS match, not the tether subset.
+# Min/max count the whole connected external heavy-atom group.
+# Use atoms: {} to disable additional atom rules.
+core_smarts: "c1ncc[s,o,c]1"
+
+tether_coordinates:
+  1: [45.012, 80.868, 38.742]
+  2: [45.540, 81.939, 38.102]
+  3: [46.611, 82.620, 38.841]
+  4: [46.775, 82.067, 40.044]
+  5: [45.812, 80.677, 40.296]
+
+atoms:
+  5:
+    allowed_elements: [S, O, C]  # Allowed element of the mapped ligand atom.
+  3:
+    max_external_heavy_atoms: 0  # Maximum connected external heavy atoms (0 prohibits growth).
+  1:
+    min_external_heavy_atoms: 1  # Minimum connected external heavy atoms.
+    allowed_external_elements: [N]  # Allowed elements of directly attached external heavy atoms.
+  4:
+    min_external_heavy_atoms: 1  # Minimum connected external heavy atoms.
+    max_external_heavy_atoms: 20  # Maximum connected external heavy atoms (0 prohibits growth).
+    allowed_external_elements: [C]  # Allowed elements of directly attached external heavy atoms.

@@ -1,0 +1,22 @@
+# Atom names in tether_atoms and atoms refer to the reference PDB (mol_ref_core5.pdb).
+# External heavy atoms are outside the full SMARTS match, not the tether subset.
+# Min/max count the whole connected external heavy-atom group.
+# Use atoms: {} to disable additional atom rules.
+core_smarts: "c1ncc[s,o,c]1"
+
+# Match 5 heavy atoms; tether only the five ring atoms.
+# Omit tether_atoms or set it to null to tether all matched atoms.
+tether_atoms: [C1, N1, C2, C3, S1]
+
+atoms:
+  S1:
+    allowed_elements: [S, O, C]  # Allowed element of the mapped ligand atom.
+  C2:
+    max_external_heavy_atoms: 0  # Maximum connected external heavy atoms (0 prohibits growth).
+  C1:
+    min_external_heavy_atoms: 1  # Minimum connected external heavy atoms.
+    allowed_external_elements: [N]  # Allowed elements of directly attached external heavy atoms.
+  C3:
+    min_external_heavy_atoms: 1  # Minimum connected external heavy atoms.
+    max_external_heavy_atoms: 20  # Maximum connected external heavy atoms (0 prohibits growth).
+    allowed_external_elements: [C]  # Allowed elements of directly attached external heavy atoms.

@@ -53,11 +53,14 @@ DEFAULT_CONFIG = {
 }
 
 
-def _deep_merge(base, update):
+def _deep_merge(base, update, path=""):
     out = deepcopy(base)
     for key, value in (update or {}).items():
+        key_path = f"{path}.{key}" if path else str(key)
+        if key not in base and path != "rdock.runs_by_conformer":
+            raise ValueError(f"Unknown configuration key: {key_path}")
         if isinstance(value, dict) and isinstance(out.get(key), dict):
-            out[key] = _deep_merge(out[key], value)
+            out[key] = _deep_merge(out[key], value, key_path)
         else:
             out[key] = value
     return out

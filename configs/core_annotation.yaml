@@ -81,7 +81,7 @@
 #   Use min_external_heavy_atoms: 1 to require a substituent.
 #
 # =============================================================================
-# Examples (commented out)
+# Examples (commented out; illustrative reference atom names)
 # =============================================================================
 #
 # Example 1: Restrict substituent size
@@ -113,10 +113,10 @@
 # Configuration
 # =============================================================================
 
-core_smarts: "c1nccs1"  # ABL_A1 example; null uses the reference molecule as query
+core_smarts: "c1nccs1"  # ABL1 thiazole example; null uses the reference molecule as query
 
 # Reference PDB heavy atom names or integer indices for alignment, tethering and RMSD.
-# Example: [C2, C3, C4, C5, S1]
+# ABL1 thiazole example: [C1, N1, C2, C3, S1]
 # Each name must be unique and covered by every reference core SMARTS match.
 # Full core matching, annotation and eligibility remain unchanged.
 # Null or omitted: use the entire core mapping.
@@ -128,7 +128,11 @@ tether_atoms: null
 # are used for alignment, rDock tethering and final core RMSD.
 # All SMARTS atoms still participate in matching and annotation.
 # Do not combine with a reference PDB or non-null tether_atoms.
-# Example: core_smarts: "[c]C(=O)"; tether_coordinates: {3: [45.081, 81.680, 37.982]}
+# See core_annotation_direct.yaml for a complete five-atom ring example.
+# Ligand conformers are generated first, then rigidly aligned.
 tether_coordinates: null
+
+# Optional distance restraints can be used alone or with position tethering.
+# See core_annotation_distance.yaml; requires a compatible rDock build.
 
 atoms: {}

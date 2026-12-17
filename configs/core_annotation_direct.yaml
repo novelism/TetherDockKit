@@ -1,7 +1,12 @@
-# Direct position tethering example (ABL1, aligned 2GQG coordinate frame).
-# Omit reference PDB. Use coordinates in the receptor coordinate frame.
+# Direct position tethering example (ABL1 thiazole reference core).
+# Omit the reference PDB. Coordinates are in the receptor frame (Angstrom).
 # Integer keys refer to the SMARTS atom order (1-based).
-core_smarts: "[nH0;+0]"
+# Ligand conformers are generated first and then rigidly aligned to these positions.
+core_smarts: "c1nccs1"
 tether_coordinates:
-  1: [45.081, 81.680, 37.982]
+  1: [45.012, 80.868, 38.742]
+  2: [45.540, 81.939, 38.102]
+  3: [46.611, 82.620, 38.841]
+  4: [46.775, 82.067, 40.044]
+  5: [45.812, 80.677, 40.296]
 atoms: {}

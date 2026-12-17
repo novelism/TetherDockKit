@@ -2,8 +2,8 @@
 """Run one CSV batch of tethered docking jobs."""
 import argparse
 import csv
-import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import sys
@@ -17,15 +17,13 @@ if (_SOURCE_ROOT / 'tetherdockkit').is_dir():
 
 from tetherdockkit import __version__, load_tether_config
 from tetherdockkit.tdock_annotation import load_core_annotation
-from tetherdockkit.tdock_batch import BatchDocking, SCORE_MODES, validate_mol_id, print_molecule_report
+from tetherdockkit.tdock_batch import BatchDocking, SCORE_MODES, validate_mol_id, print_molecule_report, clear_batch_cache
 
 
-MOL_FIELDS = ['Mol_ID', 'SMILES', 'Best_SMILES', 'Dock_Score', 'Score_Source', 'Core_RMSD',
-              'Cutoff', 'EZRS', 'CORE', 'CONF', 'POSE', 'Rank', 'Error', 'Elapsed_s', 'Distances']
+MOL_FIELDS = ['Mol_ID', 'SMILES', 'Best_EZRS_SMILES', 'Dock_Score', 'Score_Source', 'Core_RMSD',
+              'Cutoff', 'EZRS', 'CORE', 'CONF', 'POSE', 'Rank', 'Error', 'Distances']
 POSE_FIELDS = ['Mol_ID', 'EZRS_SMILES', 'EZRS', 'CORE', 'CONF', 'POSE', 'Rank', 'Dock_Score',
-               'Score_Source', 'Core_RMSD', 'Cutoff', 'rDock_Score', 'rDock_Score_Source',
-               'smina_Score', 'smina_Pose_RMSD', 'Core_RMSD_Before', 'Core_RMSD_After',
-               'rDock_Runs', 'Random_Seed', 'Error', 'Distances']
+               'Score_Source', 'Core_RMSD', 'Cutoff', 'Error', 'Distances']
 
 
 def read_molecules(path):
@@ -59,14 +57,14 @@ def pose_record(mol_id, row):
     return [mol_id, row.get('smiles'), row.get('ezrs_idx'), row.get('core_idx'), row.get('conf_idx'),
             row.get('pose_idx'), row.get('rank'), None if error else row.get('dock_score'),
             row.get('score_source'), None if error else row.get('rmsd_core'), cutoff_text(row),
-            row.get('rdock_score'), row.get('rdock_score_source'), row.get('smina_score_after'),
-            row.get('smina_pose_rmsd'), row.get('rmsd_core_before'), row.get('rmsd_core_after'),
-            row.get('rdock_runs'), row.get('random_seed'), error, json.dumps(row['restraint_distances']) if row.get('restraint_distances') is not None else None]
+            error, json.dumps(row['restraint_distances']) if row.get('restraint_distances') is not None else None]
 
 
 def write_results(out_dir, molecules, results):
-    with (out_dir / 'results_mols.csv').open('x', newline='', encoding='utf-8') as mol_fp, \
-         (out_dir / 'results_poses.csv').open('x', newline='', encoding='utf-8') as pose_fp:
+    mol_tmp = out_dir / 'results_mols.csv.tmp'
+    pose_tmp = out_dir / 'results_poses.csv.tmp'
+    with mol_tmp.open('w', newline='', encoding='utf-8') as mol_fp, \
+         pose_tmp.open('w', newline='', encoding='utf-8') as pose_fp:
         mol_writer, pose_writer = csv.writer(mol_fp), csv.writer(pose_fp)
         mol_writer.writerow(MOL_FIELDS)
         pose_writer.writerow(POSE_FIELDS)
@@ -81,14 +79,14 @@ def write_results(out_dir, molecules, results):
                                  best.get('score_source'), best.get('rmsd_core'), cutoff_text(best),
                                  best.get('ezrs_idx'), best.get('core_idx'), best.get('conf_idx'),
                                  best.get('pose_idx'), best.get('rank'), errors,
-                                 round(bundle['elapsed_seconds'], 3), json.dumps(best['restraint_distances']) if best.get('restraint_distances') is not None else None])
+                                 json.dumps(best['restraint_distances']) if best.get('restraint_distances') is not None else None])
             for row in rows:
                 pose_writer.writerow(pose_record(mol_id, row))
-
-
-def file_hash(path):
-    with open(path, 'rb') as fp:
-        return hashlib.file_digest(fp, 'sha256').hexdigest()
+        for fp in (mol_fp, pose_fp):
+            fp.flush()
+            os.fsync(fp.fileno())
+    os.replace(mol_tmp, out_dir / 'results_mols.csv')
+    os.replace(pose_tmp, out_dir / 'results_poses.csv')
 
 
 def main():
@@ -115,6 +113,8 @@ def main():
     parser.add_argument('--random-seed', type=int, default=None)
     parser.add_argument('--num-workers', type=int, default=1,
                         help='Docking workers: 1 serial (default), 0 auto, N parallel')
+    parser.add_argument('--skip-existing', action=argparse.BooleanOptionalAction, default=True,
+                        help='Reuse completed molecule caches (default: true); --no-skip-existing recalculates')
     args = parser.parse_args()
 
     try:
@@ -140,15 +140,13 @@ def main():
                                core_annotation=annotation, core_eligible_atoms=eligible_atoms,
                                core_rmsd_cutoff=args.core_rmsd_cutoff, random_seed=args.random_seed)
         out_dir = Path(args.out_dir).resolve()
-        if out_dir.exists() and any(out_dir.iterdir()):
-            raise ValueError(f'Output directory is not empty: {out_dir}')
         out_dir.mkdir(parents=True, exist_ok=True)
     except (ValueError, OSError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
 
     start = time.monotonic()
-    with (out_dir / 'run.log').open('x', encoding='utf-8') as log:
+    with (out_dir / 'run.log').open('a', encoding='utf-8') as log:
         def record(message):
             print(message, file=log, flush=True)
 
@@ -159,21 +157,14 @@ def main():
             record(f'Effective config: {json.dumps(config, ensure_ascii=False)}')
             if annotation and annotation.get('distance_restraints'):
                 record(f'Distance restraints: {json.dumps(annotation["distance_restraints"], ensure_ascii=False)}')
-            paths = [args.molecules_csv, args.ref_pdb_file, args.config, args.core_annotation,
-                     config['rdock']['prm'], config['rdock']['receptor_prm'], config['rdock']['run']]
-            if config['refinement']['method'] == 'smina':
-                paths += [config['refinement']['smina_config_file'], config['refinement']['smina_run'],
-                          config['ligand']['prepare_run']]
-            for path in paths:
-                if path and Path(path).is_file():
-                    record(f'SHA256 {file_hash(path)} {Path(path).resolve()}')
             count = min(docking.num_workers, len(molecules))
             message = f'[BATCH] Molecules: {len(molecules)}; workers: {count}'
             print(message, flush=True)
             record(message)
             results = docking.run(molecules, out_dir=out_dir, tmp_dir=args.tmp_dir,
                                   keep_tmp=args.keep_tmp, structure_write=args.structure_write,
-                                  score_write=args.score_write, mapped_smiles=args.mapped_smiles)
+                                  score_write=args.score_write, mapped_smiles=args.mapped_smiles,
+                                  skip_existing=args.skip_existing, keep_cache=True)
             write_results(out_dir, molecules, results)
             report_options = dict(core_rmsd_cutoff=args.core_rmsd_cutoff,
                                   structure_write=args.structure_write, keep_tmp=args.keep_tmp,
@@ -189,6 +180,7 @@ def main():
             message = (f'[BATCH] Completed {len(results)} molecules; successful {successful}; '
                        f'cutoff-passed {passed}; elapsed {time.monotonic() - start:.2f} s')
             record(message)
+            clear_batch_cache(out_dir, molecules)
             record('Status: COMPLETE')
             print(message, flush=True)
         except BaseException as exc:

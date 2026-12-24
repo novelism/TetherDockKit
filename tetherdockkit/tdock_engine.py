@@ -259,6 +259,25 @@ def _prepare_stereoisomer_template(m_h, ezrs_idx, tmp_id, tmp_dir,
     return template_atom_indices(m_h, template_lines), template_lines, [ref_pdb_file, template_pdbqt_file]
 
 
+def _smina_boron_template(mol, atom_indices, template_lines):
+    """Use carbon atom types for ligand boron in smina only, after mapping."""
+    boron_names = {name for name, idx in atom_indices.items()
+                   if mol.GetAtomWithIdx(idx).GetAtomicNum() == 5}
+    if not boron_names:
+        return template_lines, False
+
+    lines = []
+    for line in template_lines:
+        if line[:6] in {"ATOM  ", "HETATM"} and line[12:16].strip() in boron_names:
+            atom_type = line[77:79].strip()
+            if not atom_type:
+                raise ValueError("missing PDBQT atom type for boron")
+            start = line.index(atom_type, 77, 79)
+            line = line[:start] + "C".ljust(len(atom_type)) + line[start + len(atom_type):]
+        lines.append(line)
+    return lines, True
+
+
 def _set_cutoff_flag(result, cutoff):
     if result is None or result.get("error_code") is not None:
         if result is not None:
@@ -308,7 +327,8 @@ def _select_best_result(results, cutoff):
 def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
     ezrs_idx, conf_idx, core_idx, random_seed_used, tmp_id, tmp_dir, config,
     rdock_runs, core_rmsd_cutoff, ref_model=None, template_pdbqt_lines=None,
-    keep_tmp=False, ref_match=None, restraints=None, receptor_prm=None):
+    keep_tmp=False, ref_match=None, restraints=None, receptor_prm=None,
+    smina_boron_proxy=False):
     refinement_method = config["refinement"]["method"]
     cutoff = float(core_rmsd_cutoff)
 
@@ -460,7 +480,7 @@ def _run_one_aligned_candidate(m_aligned, m_ref_dock, match, smiles, mol_id,
                     random_seed=random_seed_used,
                     rdock_score=rdock_score,
                     rdock_score_source=rdock_score_source,
-                    score_source="smina affinity",
+                    score_source="smina affinity (B->C)" if smina_boron_proxy else "smina affinity",
                     smina_score_after=smina_score_after,
                     smina_pose_rmsd=smina_pose_rmsd,
                     rmsd_core_before=rmsd_core_before,
@@ -668,6 +688,7 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
     template_tmp_files = []
     ref_model = None
     template_pdbqt_lines = None
+    smina_boron_proxy = False
     stage = "ligand preparation"
     core_idx = conf_idx = 1
 
@@ -682,6 +703,9 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
                     prepare_ligand_run=config["ligand"]["prepare_run"],
                     tmp_files=template_tmp_files,
                 )
+            )
+            template_pdbqt_lines, smina_boron_proxy = _smina_boron_template(
+                conf_states[0], ref_model, template_pdbqt_lines
             )
 
         for core_idx, (match, ref_match) in enumerate(match_list, start=1):
@@ -731,6 +755,7 @@ def _dock_one_ezrs(m, m_ref_dock, mol_id, ezrs_idx, smiles, tmp_id, tmp_dir,
                         ref_model=ref_model,
                         template_pdbqt_lines=template_pdbqt_lines,
                         keep_tmp=keep_tmp, restraints=restraints, receptor_prm=receptor_prm,
+                        smina_boron_proxy=smina_boron_proxy,
                     ))
             except Exception as error:
                 all_pose_results.append(_make_result(

@@ -16,7 +16,7 @@ def validate_distance_restraints(restraints, size=None):
     for r in restraints:
         if isinstance(r, dict) and 'max_distance' in r:
             raise ValueError('max_distance was renamed to restraint_distance')
-        if not isinstance(r, dict) or set(r) - {'ligand_atoms', 'receptor_atoms', 'ligand_mode', 'receptor_mode', 'restraint_distance'}:
+        if not isinstance(r, dict) or set(r) - {'ligand_atoms', 'receptor_atoms', 'ligand_mode', 'receptor_mode', 'restraint_distance', 'cutoff_distance'}:
             raise ValueError('invalid distance restraint keys')
         li, ra = r.get('ligand_atoms'), r.get('receptor_atoms')
         if not isinstance(li, list) or not li or any(type(i) is not int or i < 1 or (size is not None and i > size) for i in li) or len(set(li)) != len(li):
@@ -28,6 +28,10 @@ def validate_distance_restraints(restraints, size=None):
         d = r.get('restraint_distance')
         if type(d) not in (int, float) or not math.isfinite(d) or d <= 0:
             raise ValueError('restraint_distance must be positive and finite')
+        cutoff = r.get('cutoff_distance')
+        if cutoff is not None and (type(cutoff) not in (int, float) or
+                                   not math.isfinite(cutoff) or cutoff < d):
+            raise ValueError('cutoff_distance must be finite and >= restraint_distance or null')
     return restraints
 
 
@@ -154,7 +158,8 @@ def prepare_restraints(restraints, receptor, mol, match):
         lw = [lmasses[i] for i in ids] if lm=='MEAN' else None
         result.append(dict(ids=ids, pose_ids=[heavy_order[i] for i in ids], heavy_elements=heavy_elements,
                            names=names, receptor_names=[a[0] for a in selected],
-                           rc=[a[1] for a in selected], rw=rw,lw=lw,rm=rm,lm=lm,limit=float(r['restraint_distance'])))
+                           rc=[a[1] for a in selected], rw=rw,lw=lw,rm=rm,lm=lm,
+                           limit=float(r['restraint_distance']), cutoff=r.get('cutoff_distance')))
     return result
 
 

@@ -165,7 +165,7 @@ Ligand geometry is generated independently and rigidly aligned to the target coo
 
 ### 3.5 Distance and combined
 
-Distance mode can match chemically different motifs using recursive SMARTS and only the specified atom(s). It uses free rDock translational, rotational and dihedral sampling, with NOE penalties. Combined mode retains the positional sampling settings in the receptor PRM and adds NOE. Both are experimental extensions requiring an rDock build with working NOE atom-name registration. See [Distance restraints](DISTANCE_RESTRAINT.md) for endpoint naming, reduction modes, penalty/cutoff behavior, and limitations.
+Distance mode can match chemically different motifs using recursive SMARTS and only the specified atom(s). It uses free rDock translational, rotational and dihedral sampling, with NOE penalties. Each `restraint_distance` sets the penalty threshold; an optional `cutoff_distance` separately controls final-pose filtering and defaults to no cutoff when omitted or null. Combined mode retains the positional sampling settings in the receptor PRM and adds NOE. Both are experimental extensions requiring an rDock build with working NOE atom-name registration. See [Distance restraints](DISTANCE_RESTRAINT.md) for endpoint naming, reduction modes, penalty/cutoff behavior, and limitations.
 
 ## 4. EZRS and ring conformational sampling
 
@@ -227,7 +227,7 @@ Each successful rDock pose is refined by smina if requested. The final ranking s
 | none | rDock SCORE.INTER, fallback SCORE | SDF |
 | smina | smina affinity | PDB |
 
-The engines' scores are not interchangeable experimental binding free energies. Lower scores rank first within the applicable restraint group. The final PASS flag uses RMSD and/or the distance conditions after optional refinement. The selection orders successful PASS results before successful FAIL results, then errors. If there is no PASS result, the best successful FAIL is returned as a fallback. A valid result is not necessarily cutoff-passed. No successful poses means no best result, not zero affinity. For reliable downstream decisions, check both the failure field and `cutoff_passed`.
+The engines' scores are not interchangeable experimental binding free energies. Lower scores rank first within the applicable restraint group. The final PASS flag uses applicable RMSD and explicitly enabled distance cutoffs after optional refinement. A successful pose passes if no cutoffs apply. The selection orders successful PASS results before successful FAIL results, then errors. If there is no PASS result, the best successful FAIL is returned as a fallback. A valid result is not necessarily cutoff-passed. No successful poses means no best result, not zero affinity. For reliable downstream decisions, check both the failure field and `cutoff_passed`.
 
 **Boron in smina.** To accommodate smina's lack of ligand boron atom type support, TDock identifies B using the mapped RDKit atomic number and substitutes C only as a temporary ligand PDBQT atom type. Original atom names, mapping, partial charges, rDock input and final chemical identity are retained. The final score source is `smina affinity (B->C)` for affected molecules. This is compatibility approximation, not physically validated boron scoring or covalent docking support.
 
@@ -306,7 +306,7 @@ Essential bundle keys:
 | `stereo_analysis`, `ezrs_results` (analysis) | Input stereo diagnostics and optional generation/mapping details |
 | `random_seed`, `refinement_method`, `fixed_3d` | Run metadata |
 
-Pose keys include `dock_score`, `score_source`, `smiles`, `rmsd_core`, `rmsd_cutoff_passed`, `cutoff_passed`, `restraint_distances` and `distance_cutoff_passed` when applicable; `error_code` and optional `error_detail` identify failures. Intermediate rDock scores, smina score/RMSD, before/after core RMSD and runs are retained where available. Use `get` for conditional fields, particularly failures. Internal error records can carry placeholder numeric values; always test `error_code` before using scores. Public rows contain metadata rather than RDKit pose Mol objects. Request structure writing to obtain actual pose coordinates. The package version and legacy internal bundle version label are not necessarily the same.
+Pose keys include `dock_score`, `score_source`, `smiles`, `rmsd_core`, `rmsd_cutoff_passed`, `cutoff_passed`, `restraint_distances` and `distance_cutoff_passed` when applicable (None if no distance cutoff is enabled); `error_code` and optional `error_detail` identify failures. Intermediate rDock scores, smina score/RMSD, before/after core RMSD and runs are retained where available. Use `get` for conditional fields, particularly failures. Internal error records can carry placeholder numeric values; always test `error_code` before using scores. Public rows contain metadata rather than RDKit pose Mol objects. Request structure writing to obtain actual pose coordinates. The package version and legacy internal bundle version label are not necessarily the same.
 
 `select_score_results(bundle, mode)` returns selected metadata rows without altering the full bundle or writing structures.
 

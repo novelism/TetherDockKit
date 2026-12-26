@@ -292,7 +292,8 @@ def _set_cutoff_flag(result, cutoff):
 def _set_distance_result(result, restraints):
     distances = evaluate_distances(result["mol"], restraints)
     result["restraint_distances"] = distances
-    result["distance_cutoff_passed"] = all(d <= r["limit"] for d, r in zip(distances, restraints))
+    checks = [d <= r["cutoff"] for d, r in zip(distances, restraints) if r["cutoff"] is not None]
+    result["distance_cutoff_passed"] = all(checks) if checks else None
 
 
 def _result_sort_key(result):

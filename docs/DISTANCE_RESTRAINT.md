@@ -20,11 +20,12 @@ distance_restraints:
     ligand_mode: MIN
     receptor_atoms: ["MET_318:N"]
     receptor_mode: MIN
-    restraint_distance: 3.5
+    restraint_distance: 3.2
+    cutoff_distance: 3.5
 atoms: {}
 ```
 
-This is the distance-only YAML from [the ABL1 examples](../example/ABL1/core_annotation_distance.yaml). The recursive SMARTS represents one outer query atom matching either an aromatic N acceptor or a carbonyl O. It is not necessary to match both groups simultaneously. Each distinct eligible mapping is considered separately. The 3.5 Å cutoff illustrates syntax; it is not a validated universal hydrogen-bond distance.
+This is the distance-only YAML from [the ABL1 examples](../example/ABL1/core_annotation_distance.yaml). The recursive SMARTS represents one outer query atom matching either an aromatic N acceptor or a carbonyl O. It is not necessary to match both groups simultaneously. Each distinct eligible mapping is considered separately. The 3.2 Å restraint and 3.5 Å final cutoff are illustrative ABL1 starting values, not validated universal hydrogen-bond distances.
 
 If `restraint_mode` is omitted, the presence of `distance_restraints` selects distance-only by default, even if a reference PDB is supplied. It ignores positional reference inputs, direct coordinates, tether atom selection, and core RMSD cutoff. Explicit `position` ignores the distance list. Explicit `combined` requires a position reference or direct coordinates, as well as the distance list. All active information must be valid.
 
@@ -39,11 +40,12 @@ tether_atoms: [C1, N2, C2, C3, S1]
 distance_restraints:
   - ligand_atoms: [1]
     receptor_atoms: ["MET_318:O"]
-    restraint_distance: 3.5
+    restraint_distance: 3.2
+    cutoff_distance: 3.5
 atoms: {}
 ```
 
-This illustrates syntax with `mol_ref_core8.pdb` from ABL1. The receptor atom name and example geometry match that target; this combined example has not been run as part of the example suite. It imposes a positional restriction on the five named ring atoms and a distance limit on the first SMARTS atom. One may instead provide direct `tether_coordinates` without a reference PDB and without a non-null `tether_atoms`. Both RMSD and all distance conditions must then pass. Use combined restraints only when both restrictions describe the intended interaction geometry.
+This illustrates syntax with `mol_ref_core8.pdb` from ABL1. The receptor atom name and example geometry match that target; this combined example has not been run as part of the example suite. It imposes a positional restriction on the five named ring atoms and a distance limit on the first SMARTS atom. One may instead provide direct `tether_coordinates` without a reference PDB and without a non-null `tether_atoms`. RMSD and all explicitly enabled distance cutoffs must then pass. Use combined restraints only when both restrictions describe the intended interaction geometry.
 
 ## 3. Endpoint definitions
 
@@ -51,7 +53,8 @@ This illustrates syntax with `mol_ref_core8.pdb` from ABL1. The receptor atom na
 |---|---|---|
 | `ligand_atoms` | Required | Unique nonempty list of positive 1-based SMARTS indices; selected ligand atoms must be heavy atoms |
 | `receptor_atoms` | Required | Unique nonempty list of receptor MOL2 atom identifiers |
-| `restraint_distance` | Required | Positive finite upper bound in Å |
+| `restraint_distance` | Required | Positive finite NOE penalty threshold in Å |
+| `cutoff_distance` | Optional; null | Final-pose distance upper bound in Å, finite and at least `restraint_distance`; absent/null disables this cutoff |
 | `ligand_mode` | MIN | MIN / MAX / MEAN for the ligand endpoint |
 | `receptor_mode` | MIN | MIN / MAX / MEAN for the receptor endpoint |
 
@@ -85,16 +88,16 @@ rdock:
   noe_quadratic: true
 ```
 
-The positive weight controls the NOE penalty, with quadratic or linear distance violation behavior selected by the boolean. The same upper limit is used as the NOE threshold and as the final TDock pass criterion. In distance mode TDock sets translation, rotation and dihedral sampling to FREE in the temporary PRM. Combined mode retains the user's position-related settings. The original receptor PRM and cavity are not modified. Temporary NOE/PRM files and a cavity symlink are generated for each CORE and shared by its CONF states, then removed unless `keep_tmp` is enabled. Avoid whitespace in NOE temporary paths, and use a target working directory consistent with external engine relative paths.
+The positive weight controls the NOE penalty, with quadratic or linear distance violation behavior selected by the boolean. The required `restraint_distance` is only the rDock NOE threshold. The optional `cutoff_distance` is a separate final-pose cutoff; it does not enter the NOE input or penalty. A value of 3.2 Å for the restraint and 3.5 Å for the cutoff permits a softly penalized region between them. Old YAML files without `cutoff_distance` no longer apply a final distance cutoff; to preserve the old behavior, explicitly set it equal to `restraint_distance`. In distance mode TDock sets translation, rotation and dihedral sampling to FREE in the temporary PRM. Combined mode retains the user's position-related settings. The original receptor PRM and cavity are not modified. Temporary NOE/PRM files and a cavity symlink are generated for each CORE and shared by its CONF states, then removed unless `keep_tmp` is enabled. Avoid whitespace in NOE temporary paths, and use a target working directory consistent with external engine relative paths.
 
 TDock checks rDock's NOE trace for the registered atom groups and limits. Successful engine exit alone is not considered sufficient proof that a restraint was registered. Errors can appear when a legacy executable is used, when atom names cannot be matched, or when the original target PRM already contains NMR scoring.
 
-smina refinement does not directly apply these generated rDock NOE penalties. TDock evaluates the final pose after optional refinement using the receptor MOL2 input coordinates and the reconstructed ligand coordinates. For rDock-only, the final rDock pose is evaluated. Every distance must be at or below its threshold; a successful FAIL can still be the fallback best score if no PASS exists. In distance-only output there is no meaningful core RMSD. In combined mode both cutoff types must pass. Results may contain:
+smina refinement does not directly apply these generated rDock NOE penalties. TDock evaluates the final pose after optional refinement using the receptor MOL2 input coordinates and the reconstructed ligand coordinates. For rDock-only, the final rDock pose is evaluated. Every distance with an explicitly enabled cutoff must be at or below that cutoff; other distances are still measured but not filtered. A successful FAIL can still be the fallback best score if no PASS exists. In distance-only output there is no meaningful core RMSD; if no distance cutoffs are enabled, all successful poses pass and rank by score. In combined mode the RMSD cutoff and every enabled distance cutoff must pass. Results may contain:
 
 - `restraint_distances`: values in the YAML order.
-- `distance_cutoff_passed`: all distances satisfy the limits.
+- `distance_cutoff_passed`: all enabled distance cutoffs pass; None when none is enabled.
 - `rmsd_cutoff_passed`: applicable positional status, otherwise None.
-- `cutoff_passed`: logical AND of the applicable conditions.
+- `cutoff_passed`: logical AND of the applicable conditions (True for a successful pose if no cutoffs apply).
 
 Batch output has `Distances` as a JSON list within each CSV row. Read the actual cutoff flag and score source, not only the best score. The console and structure metadata also report applicable restraints.
 

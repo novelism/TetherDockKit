@@ -105,10 +105,11 @@ def _print_run_settings(entry, args, config, distance_restraints=None):
     if distance_restraints:
         print("Distance restraints:")
         for i, r in enumerate(distance_restraints, 1):
-            print("  %d: receptor %s %s; SMARTS %s %s; distance %g Angstrom" % (
+            print("  %d: receptor %s %s; SMARTS %s %s; restraint %g Angstrom; cutoff %s" % (
                 i, r.get("receptor_mode", "MIN"), ",".join(r["receptor_atoms"]),
                 r.get("ligand_mode", "MIN"), ",".join(map(str, r["ligand_atoms"])),
-                r["restraint_distance"]))
+                r["restraint_distance"],
+                "not applied" if r.get("cutoff_distance") is None else "%g Angstrom" % r["cutoff_distance"]))
         print("NOE weight       : %s" % rdock["noe_weight"])
         print("NOE quadratic    : %s" % ("on" if rdock["noe_quadratic"] else "off"))
     print("Score print       : %s" % args.score_print)

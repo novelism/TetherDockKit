@@ -2,7 +2,8 @@
 # In distance mode, the reference PDB is ignored.
 # Use restraint_mode: combined only to apply both restraints. Indices refer to SMARTS (1-based).
 # Requires an rDock build with the NOE atom-name fix (see docs/INSTALLATION.md).
-# The distance in Angstrom is an upper-bound restraint and final cutoff.
+# Distances in Angstrom: NOE penalty threshold and optional final cutoff.
+# Omit cutoff_distance or set it to null to disable the final distance cutoff.
 restraint_mode: distance
 core_smarts: "[nH0;+0]"
 distance_restraints:
@@ -10,5 +11,6 @@ distance_restraints:
     ligand_mode: MIN
     receptor_atoms: ["MET_318:N"]
     receptor_mode: MIN
-    restraint_distance: 3.5
+    restraint_distance: 3.2
+    cutoff_distance: 3.5
 atoms: {}

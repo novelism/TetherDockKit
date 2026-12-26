@@ -89,7 +89,8 @@ core_smarts: "[nH0;+0]"
 distance_restraints:
   - ligand_atoms: [1]
     receptor_atoms: ["MET_318:N"]
-    restraint_distance: 3.5
+    restraint_distance: 3.2
+    cutoff_distance: 3.5
 atoms: {}
 ```
 
@@ -97,7 +98,7 @@ atoms: {}
 run_tdock.py 'c1ccncc1' --core-annotation core_annotation_distance.yaml
 ```
 
-Use one common SMARTS, with one or more independent restraints. `ligand_mode` and `receptor_mode` each default to `MIN`; `MAX` and `MEAN` (center of mass) are supported. The ligand group is reduced before the receptor group. Indices refer to the SMARTS order, not the ligand's SDF indices. The same `restraint_distance` is the rDock penalty threshold and final TDock distance cutoff. Distance-only mode uses free ligand sampling and ignores `--core-rmsd-cutoff`. The optional core annotation key `restraint_mode` selects `position`, `distance`, or `combined`. If omitted, the presence of `distance_restraints` selects distance-only mode; otherwise position-only is used. Distance mode ignores the reference PDB, `tether_coordinates`, `tether_atoms`, and the core RMSD cutoff; atom rules must use 1-based SMARTS indices. Position mode ignores distance restraints. Combined mode must be explicitly selected and requires both position and distance inputs with one shared SMARTS; both cutoffs must pass. The same selection applies to both CLIs and the Python API. Final distances are evaluated after optional refinement using fixed receptor input coordinates. See the manual for limitations, temporary-file behavior, and output fields.
+Use one common SMARTS, with one or more independent restraints. `ligand_mode` and `receptor_mode` each default to `MIN`; `MAX` and `MEAN` (center of mass) are supported. The ligand group is reduced before the receptor group. Indices refer to the SMARTS order, not the ligand's SDF indices. The required `restraint_distance` is the rDock NOE penalty threshold. The optional `cutoff_distance` is a separate final-pose upper bound (must be at least `restraint_distance`); omit it or set it to null to disable that final cutoff. Older YAML files without `cutoff_distance` now use soft restraints only; specify the same value for both fields to retain the previous cutoff behavior. Distance-only mode uses free ligand sampling and ignores `--core-rmsd-cutoff`. The optional core annotation key `restraint_mode` selects `position`, `distance`, or `combined`. If omitted, the presence of `distance_restraints` selects distance-only mode; otherwise position-only is used. Distance mode ignores the reference PDB, `tether_coordinates`, `tether_atoms`, and the core RMSD cutoff; atom rules must use 1-based SMARTS indices. Position mode ignores distance restraints. Combined mode must be explicitly selected and requires both position and distance inputs with one shared SMARTS; the RMSD cutoff and all explicitly enabled distance cutoffs must pass. The same selection applies to both CLIs and the Python API. Final distances are evaluated after optional refinement using fixed receptor input coordinates. See the manual for limitations, temporary-file behavior, and output fields.
 
 ## Batch docking
 

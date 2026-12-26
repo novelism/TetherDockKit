@@ -3,7 +3,7 @@ from setuptools import setup, find_packages
 
 setup(
     name="tetherdockkit",
-    version="1.0",
+    version="1.0.0b1",
     description="Automated tethered docking toolkit",
     long_description=Path(__file__).with_name("README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",

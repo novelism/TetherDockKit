@@ -5,7 +5,7 @@ Imports are kept lazy so development modules such as ``tdock_conf`` and
 preloading themselves through the package initializer.
 """
 
-TDOCK_VERSION = "1.0"
+TDOCK_VERSION = "1.0.0b1"
 __version__ = TDOCK_VERSION
 
 def load_tether_config(*args, **kwargs):

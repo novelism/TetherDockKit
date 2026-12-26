@@ -14,7 +14,7 @@ _SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if (_SOURCE_ROOT / "tetherdockkit").is_dir():
     sys.path.insert(0, str(_SOURCE_ROOT))
 
-from tetherdockkit.tdock_annotation import load_core_annotation, resolve_core_smarts  # noqa: E402
+from tetherdockkit.tdock_annotation import resolve_restraints, resolve_core_smarts  # noqa: E402
 from tetherdockkit import (  # noqa: E402
     load_tether_config,
     tether_dock,
@@ -282,10 +282,8 @@ def main():
     # Python traceback.  Unexpected errors during docking are intentionally not
     # caught here so that programming/runtime failures remain debuggable.
     try:
-        annotation = load_core_annotation(args.core_annotation) if args.core_annotation else None
-        distance_only = bool(annotation and annotation.get("distance_restraints") and not args.ref_pdb_file and not annotation.get("tether_coordinates"))
-        if distance_only and args.core_rmsd_cutoff is not None:
-            print("WARNING: --core-rmsd-cutoff ignored in distance-only mode", file=sys.stderr)
+        ref_pdb_file, annotation, restraint_mode = resolve_restraints(args.ref_pdb_file, args.core_annotation)
+        distance_only = restraint_mode == "distance"
         if distance_only or args.core_rmsd_cutoff is None: args.core_rmsd_cutoff = 1.0
         resolved_smarts = resolve_core_smarts(args.core_smarts, annotation)
         config = load_tether_config(args.config)
@@ -300,10 +298,10 @@ def main():
                                      "for input %s" % entry["mol_id"])
 
         m_ref = None
-        if args.ref_pdb_file is not None:
+        if ref_pdb_file is not None:
             if annotation and annotation.get("tether_coordinates") is not None:
                 raise ValueError("reference PDB and tether_coordinates cannot both be specified")
-            ref_path = Path(args.ref_pdb_file)
+            ref_path = Path(ref_pdb_file)
             if not ref_path.is_file():
                 raise FileNotFoundError(
                     f"reference tether-core PDB file not found: {args.ref_pdb_file}"
@@ -322,6 +320,7 @@ def main():
         return 2
 
     print("[CONFIG CHECK] TDock OK", flush=True)
+    print("Restraint mode   : %s" % restraint_mode)
     overall_start = time.time()
     for entry_idx, entry in enumerate(entries, start=1):
         if len(entries) > 1:

@@ -83,12 +83,9 @@ def check_docking_options(structure_write, core_rmsd_cutoff):
 
 def check_reference_core(m_ref_dock, core_smarts=None, core_annotation=None):
     from rdkit import Chem
-    from .tdock_annotation import (load_core_annotation, resolve_core_smarts,
-        resolve_atom_constraints, resolve_tether_atoms, _validate_annotation)
-    annotation = (load_core_annotation(core_annotation) if isinstance(core_annotation, (str, os.PathLike))
-                  else core_annotation)
-    if annotation is not None:
-        _validate_annotation(annotation)
+    from .tdock_annotation import (resolve_restraints, resolve_core_smarts,
+        resolve_atom_constraints, resolve_tether_atoms)
+    m_ref_dock, annotation, _ = resolve_restraints(m_ref_dock, core_annotation)
     core_smarts = resolve_core_smarts(core_smarts, annotation)
     core_query = Chem.MolFromSmarts(core_smarts) if core_smarts is not None else None
     if core_smarts is not None and core_query is None:

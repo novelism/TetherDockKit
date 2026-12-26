@@ -16,7 +16,7 @@ if (_SOURCE_ROOT / 'tetherdockkit').is_dir():
     sys.path.insert(0, str(_SOURCE_ROOT))
 
 from tetherdockkit import __version__, load_tether_config
-from tetherdockkit.tdock_annotation import load_core_annotation
+from tetherdockkit.tdock_annotation import resolve_restraints
 from tetherdockkit.tdock_batch import BatchDocking, SCORE_MODES, validate_mol_id, print_molecule_report, clear_batch_cache
 
 
@@ -120,16 +120,14 @@ def main():
     try:
         molecules = read_molecules(args.molecules_csv)
         config = load_tether_config(args.config)
-        annotation = load_core_annotation(args.core_annotation) if args.core_annotation else None
-        distance_only = bool(annotation and annotation.get("distance_restraints") and not args.ref_pdb_file and not annotation.get("tether_coordinates"))
-        if distance_only and args.core_rmsd_cutoff is not None:
-            print("WARNING: --core-rmsd-cutoff ignored in distance-only mode", file=sys.stderr)
+        ref_pdb_file, annotation, restraint_mode = resolve_restraints(args.ref_pdb_file, args.core_annotation)
+        distance_only = restraint_mode == "distance"
         if distance_only or args.core_rmsd_cutoff is None: args.core_rmsd_cutoff = 1.0
         ref = None
-        if args.ref_pdb_file is not None:
+        if ref_pdb_file is not None:
             if annotation and annotation.get("tether_coordinates") is not None:
                 raise ValueError("reference PDB and tether_coordinates cannot both be specified")
-            ref = Chem.MolFromPDBFile(args.ref_pdb_file, removeHs=True, proximityBonding=False)
+            ref = Chem.MolFromPDBFile(ref_pdb_file, removeHs=True, proximityBonding=False)
             if ref is None:
                 raise ValueError(f'Failed to read reference PDB: {args.ref_pdb_file}')
         eligible_atoms = None if args.core_eligible_atoms is None else [
@@ -155,6 +153,8 @@ def main():
             record(f'Start: {time.strftime("%Y-%m-%d %H:%M:%S %z")}')
             record(f'Arguments: {json.dumps(vars(args), ensure_ascii=False)}')
             record(f'Effective config: {json.dumps(config, ensure_ascii=False)}')
+            record(f'Restraint mode: {restraint_mode}')
+            print(f'[BATCH] Restraint mode: {restraint_mode}', flush=True)
             if annotation and annotation.get('distance_restraints'):
                 record(f'Distance restraints: {json.dumps(annotation["distance_restraints"], ensure_ascii=False)}')
             count = min(docking.num_workers, len(molecules))

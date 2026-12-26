@@ -2,6 +2,7 @@
 # External heavy atoms are outside the full SMARTS match, not the tether subset.
 # Min/max count the whole connected external heavy-atom group.
 # Use atoms: {} to disable additional atom rules.
+restraint_mode: position
 core_smarts: "c1ncc[s,o,c]1"
 
 # Match 5 heavy atoms; tether only the five ring atoms.

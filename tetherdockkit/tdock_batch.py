@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 from rdkit import Chem
 
-from .tdock_annotation import load_core_annotation, resolve_core_smarts
+from .tdock_annotation import resolve_restraints, resolve_core_smarts
 from .tdock_config import resolve_tether_config
 from .tdock_config_check import check_docking_options, check_reference_core, check_tdock_config
 from .tdock_conf import _validate_seed
@@ -222,8 +222,7 @@ class BatchDocking:
             config = resolve_tether_config(config, base_dir='.')
         self.config = copy.deepcopy(config)
         check_tdock_config(self.config)
-        self.core_annotation = (load_core_annotation(core_annotation)
-                                if isinstance(core_annotation, (str, os.PathLike)) else core_annotation)
+        m_ref_dock, self.core_annotation, self.restraint_mode = resolve_restraints(m_ref_dock, core_annotation)
         self.core_smarts = resolve_core_smarts(core_smarts, self.core_annotation)
         checked_ref = check_reference_core(m_ref_dock, self.core_smarts, self.core_annotation)[0]
         self.m_ref_dock = checked_ref if m_ref_dock is not None else None

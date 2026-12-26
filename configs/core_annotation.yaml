@@ -113,6 +113,8 @@
 # Configuration
 # =============================================================================
 
+# Optional: position / distance / combined. If omitted, distance_restraints takes priority.
+restraint_mode: position
 core_smarts: "c1nccs1"  # ABL1 thiazole example; null uses the reference molecule as query
 
 # Reference PDB heavy atom names or integer indices for alignment, tethering and RMSD.

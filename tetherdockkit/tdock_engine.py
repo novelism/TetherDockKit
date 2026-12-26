@@ -11,7 +11,7 @@ import numpy as np
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
-from .tdock_annotation import filter_core_mappings, load_core_annotation
+from .tdock_annotation import filter_core_mappings, resolve_restraints
 from .tdock_distance import (receptor_atoms, prepare_restraints, create_noe_files,
                              check_noe_registration, evaluate_distances)
 from .tdock_conf import generate_ring_conf_states, _validate_seed
@@ -947,6 +947,9 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
     Pass m_ref_dock=None with core_annotation.tether_coordinates for direct
     position tethering; integer keys refer to 1-based SMARTS atom order.
 
+    core_annotation.restraint_mode optionally selects position/distance/combined.
+    By default distance_restraints selects distance-only; otherwise use position.
+
     The returned global-best score and indices are independent of score-print/structure-write mode.
     """
     if core_eligible_atoms is not None:
@@ -980,13 +983,12 @@ def tether_dock(m, m_ref_dock, mol_id, config=None, tmp_dir="tmp",
 
     random_seed_used = _validate_seed(random_seed)
 
-    if isinstance(core_annotation, (str, os.PathLike)):
-        core_annotation = load_core_annotation(core_annotation)
+    m_ref_dock, core_annotation, _ = resolve_restraints(m_ref_dock, core_annotation)
     distance_restraints = (core_annotation or {}).get("distance_restraints")
-    receptor = receptor_atoms(config["rdock"]["receptor_prm"]) if distance_restraints else None
     direct_position = m_ref_dock is None
     m_ref_dock, core_query, core_constraints, tether_ref_atoms = check_reference_core(
         m_ref_dock, core_smarts, core_annotation)
+    receptor = receptor_atoms(config["rdock"]["receptor_prm"]) if distance_restraints else None
     core_rmsd_cutoff = check_docking_options(
         structure_write, 1.0 if m_ref_dock is None else core_rmsd_cutoff)
 

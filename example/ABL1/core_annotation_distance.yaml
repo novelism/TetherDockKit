@@ -1,8 +1,10 @@
 # Distance-only example for the ABL1 receptor containing MET318.
-# Omit the reference PDB. Atom indices refer to core SMARTS (1-based).
+# In distance mode, the reference PDB is ignored.
+# Use restraint_mode: combined only to apply both restraints. Indices refer to SMARTS (1-based).
 # Requires an rDock build with the NOE atom-name fix (see ../../docs/INSTALLATION.md).
 # The distance in Angstrom is an upper-bound restraint and final cutoff.
 # Match either an aromatic N acceptor or a carbonyl O (one query atom).
+restraint_mode: distance
 core_smarts: "[$([nH0;+0;D2]),$([O;H0;+0]=[#6])]"
 distance_restraints:
   - ligand_atoms: [1]

@@ -4,6 +4,13 @@ TetherDockKit is a molecular docking toolkit for binding motif-guided drug disco
 
 It supports E/Z and R/S stereoisomer enumeration, ring conformational sampling, multiple core matching, core annotations, partial tethering, direct position tethering, NOE distance restraints (development extension), rDock docking, and optional smina refinement. Both single-molecule and parallel batch docking are supported through command-line interfaces and a Python API.
 
+## Documentation
+
+- [Installation and target preparation](docs/INSTALLATION.md)
+- [Detailed user manual](docs/USER_MANUAL.md)
+- [Distance restraints](docs/DISTANCE_RESTRAINT.md)
+- [Runnable ABL1 examples](example/ABL1/README.md)
+
 ## Installation
 
 ```bash
@@ -50,6 +57,7 @@ Public functions: `load_tether_config`, `tether_dock`, `select_score_results`. T
 Instead of matching a reference core PDB, specify target XYZ coordinates directly in the receptor coordinate frame (in Angstrom). The following example uses the five atoms of a thiazole ring from an ABL1 reference core, in SMARTS atom order. The same example is provided in `configs/core_annotation_direct.yaml`.
 
 ```yaml
+restraint_mode: position
 core_smarts: "c1nccs1"
 tether_coordinates:
   1: [45.012, 80.868, 38.742]
@@ -76,6 +84,7 @@ The rDock receptor `.prm` controls translation and rotation independently; TDock
 Distance restraint support depends on the rDock build. Use a build containing the NOE atom-name fix (commit `57b6db3` or equivalent). The Bioconda `24.04.204_legacy` release cannot match the generated ligand atom names correctly. See [installation](docs/INSTALLATION.md) and [distance restraint usage](docs/DISTANCE_RESTRAINT.md) for build requirements and usage.
 
 ```yaml
+restraint_mode: distance
 core_smarts: "[nH0;+0]"
 distance_restraints:
   - ligand_atoms: [1]
@@ -88,7 +97,7 @@ atoms: {}
 run_tdock.py 'c1ccncc1' --core-annotation core_annotation_distance.yaml
 ```
 
-Use one common SMARTS, with one or more independent restraints. `ligand_mode` and `receptor_mode` each default to `MIN`; `MAX` and `MEAN` (center of mass) are supported. The ligand group is reduced before the receptor group. Indices refer to the SMARTS order, not the ligand's SDF indices. The same `restraint_distance` is the rDock penalty threshold and final TDock distance cutoff. Distance-only mode uses free ligand sampling and ignores `--core-rmsd-cutoff`. Position + distance mode requires both cutoffs. Final distances are evaluated after optional refinement using fixed receptor input coordinates. See the manual for limitations, temporary-file behavior, and output fields.
+Use one common SMARTS, with one or more independent restraints. `ligand_mode` and `receptor_mode` each default to `MIN`; `MAX` and `MEAN` (center of mass) are supported. The ligand group is reduced before the receptor group. Indices refer to the SMARTS order, not the ligand's SDF indices. The same `restraint_distance` is the rDock penalty threshold and final TDock distance cutoff. Distance-only mode uses free ligand sampling and ignores `--core-rmsd-cutoff`. The optional core annotation key `restraint_mode` selects `position`, `distance`, or `combined`. If omitted, the presence of `distance_restraints` selects distance-only mode; otherwise position-only is used. Distance mode ignores the reference PDB, `tether_coordinates`, `tether_atoms`, and the core RMSD cutoff; atom rules must use 1-based SMARTS indices. Position mode ignores distance restraints. Combined mode must be explicitly selected and requires both position and distance inputs with one shared SMARTS; both cutoffs must pass. The same selection applies to both CLIs and the Python API. Final distances are evaluated after optional refinement using fixed receptor input coordinates. See the manual for limitations, temporary-file behavior, and output fields.
 
 ## Batch docking
 

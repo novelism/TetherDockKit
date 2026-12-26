@@ -2,6 +2,7 @@
 # Omit the reference PDB. Coordinates are in the receptor frame (Angstrom).
 # Integer keys refer to the SMARTS atom order (1-based).
 # Ligand conformers are generated first and then rigidly aligned to these positions.
+restraint_mode: position
 core_smarts: "c1nccs1"
 tether_coordinates:
   1: [45.012, 80.868, 38.742]

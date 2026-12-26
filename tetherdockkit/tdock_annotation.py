@@ -5,6 +5,7 @@ reference PDB or a ring. Hydrogen atoms are excluded from external checks.
 """
 
 from pathlib import Path
+import os
 import math
 import yaml
 from rdkit import Chem
@@ -46,12 +47,19 @@ def _valid_atom_identifier(name):
     return (type(name) is int and name > 0) or (isinstance(name, str) and bool(name.strip()))
 
 
-def _validate_annotation(obj):
+def _validate_annotation_keys(obj):
     if not isinstance(obj, dict):
         raise ValueError("core annotation must be a YAML mapping")
-    unknown = set(obj) - {"core_smarts", "atoms", "tether_atoms", "tether_coordinates", "distance_restraints"}
+    unknown = set(obj) - {"core_smarts", "atoms", "tether_atoms", "tether_coordinates", "distance_restraints", "restraint_mode"}
     if unknown:
         raise ValueError("unknown core annotation keys: %s" % sorted(unknown))
+    mode = obj.get("restraint_mode")
+    if "restraint_mode" in obj and (not isinstance(mode, str) or mode not in ("position", "distance", "combined")):
+        raise ValueError("restraint_mode must be position / distance / combined")
+
+
+def _validate_annotation(obj):
+    _validate_annotation_keys(obj)
     smarts = obj.get("core_smarts")
     if smarts is not None and (not isinstance(smarts, str) or not smarts.strip()):
         raise ValueError("core annotation core_smarts must be a nonempty string")
@@ -87,8 +95,36 @@ def _validate_annotation(obj):
     return obj
 
 
+def _effective_annotation(annotation):
+    if annotation is None:
+        return None, "position"
+    _validate_annotation_keys(annotation)
+    mode = annotation.get("restraint_mode", "distance" if "distance_restraints" in annotation else "position")
+    effective = dict(annotation)
+    if mode == "distance":
+        effective.pop("tether_coordinates", None)
+        effective.pop("tether_atoms", None)
+    elif mode == "position":
+        effective.pop("distance_restraints", None)
+    if mode in ("distance", "combined") and "distance_restraints" not in effective:
+        raise ValueError("restraint_mode %s requires distance_restraints" % mode)
+    return _validate_annotation(effective), mode
+
+
+def resolve_restraints(reference, annotation):
+    """Select the effective restraints before loading/validating the reference."""
+    if isinstance(annotation, (str, os.PathLike)):
+        annotation = load_core_annotation(annotation)
+    annotation, mode = _effective_annotation(annotation)
+    if mode == "distance":
+        reference = None
+    elif mode == "combined" and reference is None and annotation.get("tether_coordinates") is None:
+        raise ValueError("restraint_mode combined requires reference PDB or tether_coordinates")
+    return reference, annotation, mode
+
+
 def load_core_annotation(path):
-    """Load YAML without silently correcting malformed user input."""
+    """Load and validate the effective core annotation."""
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError("core annotation file not found: %s" % path)
@@ -97,7 +133,8 @@ def load_core_annotation(path):
             obj = yaml.safe_load(stream)
     except yaml.YAMLError as exc:
         raise ValueError("invalid core annotation YAML: %s" % exc) from exc
-    return _validate_annotation(obj)
+    _validate_annotation_keys(obj)
+    return _effective_annotation(obj)[0]
 
 
 def resolve_core_smarts(cli_smarts, annotation):

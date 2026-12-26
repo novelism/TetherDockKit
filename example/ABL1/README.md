@@ -1,6 +1,6 @@
 # ABL1 docking examples (2GQG)
 
-Run the commands in `example/ABL` after installing TetherDockKit and its docking engines. The supplied receptor and cavity are shared by all examples. Adjust executable names in `tether_dock.yaml` if needed. No cavity generation is required.
+Run the commands in `example/ABL1` after installing TetherDockKit and its docking engines. The supplied receptor and cavity are shared by all examples. Adjust executable names in `tether_dock.yaml` if needed. No cavity generation is required. For detailed settings, inputs and results, see the [user manual](../../docs/USER_MANUAL.md).
 
 ```bash
 SMILES='c1c(C(=O)Nc2c(cccc2Cl)C)sc(Nc2cc(nc(C)n2)N2CCN(CCO)CC2)n1'
